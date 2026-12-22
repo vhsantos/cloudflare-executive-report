@@ -16,6 +16,8 @@ from cloudflare_executive_report.config import EmailConfig
 
 log = logging.getLogger(__name__)
 
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
 
 def apply_email_placeholders(
     template: str,
@@ -73,6 +75,18 @@ def validate_email_config_for_send(cfg: EmailConfig) -> None:
         raise ValueError(msg)
     _normalized_recipient_list(list(cfg.recipients))
     _resolved_from_header(cfg)
+    # Logging in without TLS would send the password in clear text (loopback relays are fine)
+    if (
+        (cfg.smtp_user or "").strip()
+        and not cfg.smtp_ssl
+        and not cfg.smtp_starttls
+        and host.lower() not in _LOOPBACK_HOSTS
+    ):
+        msg = (
+            "email.smtp_user is set but both email.smtp_ssl and email.smtp_starttls are false; "
+            "refusing to send the SMTP password unencrypted (enable one of them)"
+        )
+        raise ValueError(msg)
 
 
 @contextmanager

@@ -18,6 +18,8 @@ from cloudflare_executive_report.common.dates import format_ymd
 from cloudflare_executive_report.fetchers.registry import day_cache_path
 from cloudflare_executive_report.fetchers.types import Fetcher
 
+log = logging.getLogger(__name__)
+
 
 def should_refetch_cached(cached: CacheEnvelope | None, refresh: bool) -> bool:
     if refresh:
@@ -56,23 +58,21 @@ def process_day(
     if fetcher.outside_retention(day, plan_legacy_id=plan_legacy_id):
         existing = read_day_file(path)
         if existing is not None:
-            logging.debug(
-                "  %s %s %s outside retention (keeping existing data)", zone_name, ds, name
-            )
+            log.debug("  %s %s %s outside retention (keeping existing data)", zone_name, ds, name)
             return False
         write_day_file(path, source="null", data=None)
-        logging.debug("  %s %s %s outside retention (cached null)", zone_name, ds, name)
+        log.debug("  %s %s %s outside retention (cached null)", zone_name, ds, name)
         return False
 
     cached = read_day_file(path)
     if not force_fetch and not should_refetch_cached(cached, refresh):
-        logging.debug("  %s %s %s skip (cached)", zone_name, ds, name)
+        log.debug("  %s %s %s skip (cached)", zone_name, ds, name)
         return False
 
     try:
         data = fetcher.fetch(client, zone_id, day, zone_meta=zone_meta)
         write_day_file(path, source="api", data=data)
-        logging.info("  %s %s %s ok", zone_name, ds, name)
+        log.info("  %s %s %s ok", zone_name, ds, name)
         return False
     except CloudflareRateLimitError as e:
         write_day_file(
@@ -82,16 +82,16 @@ def process_day(
             error=str(e),
             retry_after=e.retry_after,
         )
-        logging.warning("  %s %s %s rate-limited", zone_name, ds, name)
+        log.warning("  %s %s %s rate-limited", zone_name, ds, name)
         return True
     except CloudflareAuthError as e:
         # The token was already accepted for the zone, so this is a missing per-stream permission
         write_day_file(path, source="error", data=None, error=str(e))
-        logging.warning(
+        log.warning(
             "  %s %s %s permission denied: %s (run `cf-report validate`)", zone_name, ds, name, e
         )
         return False
     except CloudflareAPIError as e:
         write_day_file(path, source="error", data=None, error=str(e))
-        logging.warning("  %s %s %s error: %s", zone_name, ds, name, e)
+        log.warning("  %s %s %s error: %s", zone_name, ds, name, e)
         return False

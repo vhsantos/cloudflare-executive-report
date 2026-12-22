@@ -147,3 +147,34 @@ def test_smtp_ssl_session_verifies_certificates() -> None:
     ctx = smtp_ssl.call_args.kwargs["context"]
     assert ctx.verify_mode == ssl.CERT_REQUIRED
     assert ctx.check_hostname is True
+
+
+def _plain_cfg(host: str, user: str) -> EmailConfig:
+    return EmailConfig(
+        smtp_host=host,
+        smtp_ssl=False,
+        smtp_starttls=False,
+        recipients=["a@b.com"],
+        smtp_user=user,
+        smtp_from="r@example.com",
+    )
+
+
+def test_validate_email_config_refuses_password_without_tls() -> None:
+    with pytest.raises(ValueError, match="unencrypted"):
+        validate_email_config_for_send(_plain_cfg("smtp.example.com", "u@example.com"))
+
+
+@pytest.mark.parametrize(
+    ("host", "user"),
+    [
+        ("localhost", "u@example.com"),
+        ("127.0.0.1", "u@example.com"),
+        ("::1", "u@example.com"),
+        ("smtp.example.com", ""),
+    ],
+)
+def test_validate_email_config_allows_plain_without_login_or_on_loopback(
+    host: str, user: str
+) -> None:
+    validate_email_config_for_send(_plain_cfg(host, user))
