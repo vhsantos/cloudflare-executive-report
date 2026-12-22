@@ -318,7 +318,7 @@ class EmailFetcher:
                 [f"Could not fetch today's email data for zone {zone_name} (rate limited)."],
                 True,
             )
-        except CloudflareAPIError as e:
+        except (CloudflareAPIError, CloudflareAuthError) as e:
             return (
                 [],
                 [f"Could not fetch today's email data for zone {zone_name}: {e}"],

@@ -144,3 +144,38 @@ def test_process_day_outside_retention_preserves_existing_data(
     assert res is False
     mock_write.assert_not_called()
     fetcher.fetch.assert_not_called()
+
+
+@patch("cloudflare_executive_report.sync.day_processor.read_day_file")
+@patch("cloudflare_executive_report.sync.day_processor.write_day_file")
+@patch("cloudflare_executive_report.sync.day_processor.day_cache_path")
+def test_process_day_permission_denied_writes_error_without_raising(
+    mock_path: MagicMock,
+    mock_write: MagicMock,
+    mock_read: MagicMock,
+    tmp_path: Path,
+) -> None:
+    from cloudflare_executive_report.cf_client import CloudflareAuthError
+
+    fetcher = MagicMock()
+    fetcher.stream_id = "security"
+    fetcher.outside_retention.return_value = False
+    fetcher.fetch.side_effect = CloudflareAuthError("Permission denied: nope")
+    mock_read.return_value = None
+    mock_path.return_value = tmp_path / "day.json"
+
+    res = process_day(
+        fetcher,
+        MagicMock(),
+        tmp_path,
+        "z1",
+        "n1",
+        date(2026, 4, 1),
+        plan_legacy_id="pro",
+        zone_meta={},
+        force_fetch=False,
+        refresh=False,
+    )
+
+    assert res is False
+    assert mock_write.call_args.kwargs["source"] == "error"

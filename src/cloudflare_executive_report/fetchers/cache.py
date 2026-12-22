@@ -7,6 +7,7 @@ from typing import Any, ClassVar
 
 from cloudflare_executive_report.cf_client import (
     CloudflareAPIError,
+    CloudflareAuthError,
     CloudflareClient,
     CloudflareRateLimitError,
 )
@@ -191,5 +192,5 @@ class CacheFetcher:
                 [f"Could not fetch today's cache data for zone {zone_name} (rate limited)."],
                 True,
             )
-        except CloudflareAPIError as e:
+        except (CloudflareAPIError, CloudflareAuthError) as e:
             return ([], [f"Could not fetch today's cache data for zone {zone_name}: {e}"], False)

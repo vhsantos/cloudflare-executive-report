@@ -66,9 +66,15 @@ from cloudflare_executive_report.sync.options import SyncMode, SyncOptions
 
 log = logging.getLogger(__name__)
 
+# Max analytics retention on any plan; older failed days can't be refetched anyway
+INCREMENTAL_RETRY_LOOKBACK_DAYS = 90
+
 
 def _dates_incremental(idx_latest: str | None, y: date) -> list[date]:
-    latest = parse_ymd(idx_latest) if idx_latest else y
+    # A stream with no cache yet starts at yesterday, matching the report's fallback period
+    if not idx_latest:
+        return [y]
+    latest = parse_ymd(idx_latest)
     out: list[date] = []
     d = latest + timedelta(days=1)
     while d <= y:
@@ -77,7 +83,27 @@ def _dates_incremental(idx_latest: str | None, y: date) -> list[date]:
     return out
 
 
-def _sync_days_for_mode(opts: SyncOptions, idx: ZoneIndex, y: date) -> list[date]:
+def _dates_to_retry(cache_root: Path, idx: ZoneIndex, stream_id: str, y: date) -> list[date]:
+    """Days inside the stream's indexed span whose cache file recorded a fetch error.
+
+    Missing files are skipped on purpose: they usually come from `clean --older-than`.
+    """
+    bounds = idx.streams.get(stream_id)
+    if not bounds or not bounds.earliest or not bounds.latest:
+        return []
+    start = max(parse_ymd(bounds.earliest), y - timedelta(days=INCREMENTAL_RETRY_LOOKBACK_DAYS))
+    end = min(parse_ymd(bounds.latest), y)
+    out: list[date] = []
+    for d in iter_dates_inclusive(start, end):
+        cached = read_day_file(day_cache_path(cache_root, idx.zone_id, format_ymd(d), stream_id))
+        if cached is not None and cached.get("_source") == "error":
+            out.append(d)
+    return out
+
+
+def _sync_days_for_mode(
+    opts: SyncOptions, idx: ZoneIndex, y: date, *, cache_root: Path | None = None
+) -> list[date]:
     resolved = resolved_period_for_options(opts=opts, y=y, today=utc_today())
     if resolved is not None:
         d0, d1 = resolved
@@ -86,6 +112,9 @@ def _sync_days_for_mode(opts: SyncOptions, idx: ZoneIndex, y: date) -> list[date
         parts: list[date] = []
         for sid in streams_for_sync_types(opts.types):
             parts.extend(_dates_incremental(stream_latest(idx, sid), y))
+            # The index advances even when a day fails, so pick those gaps up again here
+            if cache_root is not None:
+                parts.extend(_dates_to_retry(cache_root, idx, sid, y))
         return sorted(set(parts))
     if opts.mode == SyncMode.last_n:
         assert opts.last_n is not None
@@ -221,7 +250,7 @@ def _run_sync_locked(
 
             # Only --refresh forces re-download; --last / --start/--end define the day set.
             force_fetch = opts.refresh
-            days = _sync_days_for_mode(opts, idx, y)
+            days = _sync_days_for_mode(opts, idx, y, cache_root=cache_root)
 
             for d in days:
                 for sid in streams:

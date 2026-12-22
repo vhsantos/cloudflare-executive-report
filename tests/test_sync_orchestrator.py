@@ -19,8 +19,8 @@ from cloudflare_executive_report.sync.orchestrator import (
 
 def test_dates_incremental() -> None:
     y = date(2026, 4, 15)
-    # 1. No latest index (defaults to yesterday)
-    assert _dates_incremental(None, y) == []
+    # 1. No latest index: seed yesterday so a fresh cache still gets data
+    assert _dates_incremental(None, y) == [y]
 
     # 2. Latest is same as yesterday
     assert _dates_incremental("2026-04-15", y) == []
@@ -41,6 +41,27 @@ def test_sync_days_for_mode_range() -> None:
     y = date(2026, 4, 15)
     days = _sync_days_for_mode(opts, {}, y)
     assert days == [date(2026, 4, 10), date(2026, 4, 11), date(2026, 4, 12)]
+
+
+def test_sync_days_for_mode_incremental_retries_failed_days(tmp_path: Path) -> None:
+    from cloudflare_executive_report.cache import IndexStream, write_day_file
+    from cloudflare_executive_report.fetchers.registry import day_cache_path
+
+    y = date(2026, 4, 15)
+    idx = ZoneIndex(
+        zone_id="z1",
+        zone_name="n1",
+        streams={"dns": IndexStream(earliest="2026-04-12", latest="2026-04-15")},
+    )
+    # 2026-04-14 has no file (e.g. removed by clean) and must not be refetched
+    for ds in ("2026-04-12", "2026-04-15"):
+        write_day_file(day_cache_path(tmp_path, "z1", ds, "dns"), source="api", data={})
+    write_day_file(
+        day_cache_path(tmp_path, "z1", "2026-04-13", "dns"), source="error", data=None, error="x"
+    )
+
+    opts = SyncOptions(mode=SyncMode.incremental, types=frozenset({"dns"}))
+    assert _sync_days_for_mode(opts, idx, y, cache_root=tmp_path) == [date(2026, 4, 13)]
 
 
 def test_run_sync_lock_timeout(tmp_path: Path) -> None:
