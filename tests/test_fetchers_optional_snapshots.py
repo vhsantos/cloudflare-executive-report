@@ -1,8 +1,13 @@
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 
 from cloudflare_executive_report.fetchers.audit import fetch_audit_snapshot
 from cloudflare_executive_report.fetchers.certificates import fetch_certificates_snapshot
 from cloudflare_executive_report.fetchers.dns_records import fetch_dns_records_snapshot
+
+
+def _expiry_in(days: int) -> str:
+    """Expiry timestamp relative to now, since the fetcher compares against the real clock."""
+    return (datetime.now(UTC) + timedelta(days=days)).strftime("%Y-%m-%dT00:00:00Z")
 
 
 def test_fetch_dns_records_snapshot_parses_counts():
@@ -57,16 +62,17 @@ def test_fetch_certificates_snapshot_parses_expiry():
                 {
                     "status": "active",
                     "certificates": [
-                        {"expires_on": "2026-04-20T00:00:00Z"},
-                        {"expires_on": "2026-06-20T00:00:00Z"},
+                        {"expires_on": soon},
+                        {"expires_on": _expiry_in(80)},
                     ],
                 }
             ]
 
+    soon = _expiry_in(19)
     out = fetch_certificates_snapshot(FakeClient(), "z", date(2026, 4, 1))
     assert out["total_certificate_packs"] == 1
     assert out["expiring_in_30_days"] == 1
-    assert out["soonest_expiry"] == "2026-04-20T00:00:00Z"
+    assert out["soonest_expiry"] == soon
 
 
 def test_fetch_certificates_snapshot_ignores_backup_issued():
@@ -76,25 +82,26 @@ def test_fetch_certificates_snapshot_ignores_backup_issued():
                 {
                     "status": "active",
                     "certificates": [
-                        {"expires_on": "2026-08-20T00:00:00Z"},
+                        {"expires_on": far},
                     ],
                 },
                 {
                     "status": "backup_issued",
                     "certificates": [
-                        {"expires_on": "2026-04-20T00:00:00Z"},
+                        {"expires_on": _expiry_in(19)},
                     ],
                 },
             ]
 
+    far = _expiry_in(141)
+
     out = fetch_certificates_snapshot(FakeClient(), "z", date(2026, 4, 1))
     # Both packs are counted in total_certificate_packs
     assert out["total_certificate_packs"] == 2
-    # The backup_issued pack expiring soon (2026-04-20 is 19 days from 2026-04-01) is ignored,
-    # so expiring_in_30_days is 0 (as 2026-08-20 is far away)
+    # The backup_issued pack expiring in 19 days is ignored, and the active one is far away
     assert out["expiring_in_30_days"] == 0
     # soonest_expiry should reflect the active pack since the backup_issued one is ignored
-    assert out["soonest_expiry"] == "2026-08-20T00:00:00Z"
+    assert out["soonest_expiry"] == far
     # Status breakdown should still record both
     status_values = {item["value"]: item["count"] for item in out["status_breakdown"]}
     assert status_values["active"] == 1

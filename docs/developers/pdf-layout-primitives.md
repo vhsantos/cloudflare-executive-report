@@ -56,8 +56,11 @@ The context supplies **theme**, **styles**, and **content width**. Helpers like 
 story.append(table_with_bars("Cache performance", rows, (0.40, 0.18, 0.42)))
 
 # Custom width, no outer border (for map side-by-side)
-story.append(table_with_bars("Top countries", rows, (0.42, 0.18, 0.40),
-    total_width_in=3.0, show_outer_card=False))
+story.append(
+    table_with_bars(
+        "Top countries", rows, (0.42, 0.18, 0.40), total_width_in=3.0, show_outer_card=False
+    )
+)
 ```
 
 **Row format:** Each row is `[label, count_string, bar_width]` where `bar_width` is a float between 0 and 1. Use `ranked_rows_from_dicts()` to build from API data.
@@ -83,17 +86,25 @@ story.append(table_with_bars("Top countries", rows, (0.42, 0.18, 0.40),
 
 ```python
 # Two tables
-story.append(flex_row([
-    ("Top query names", qnames, (0.52, 0.18, 0.30)),
-    ("Top record types", rtypes, (0.28, 0.18, 0.54)),
-]))
+story.append(
+    flex_row(
+        [
+            ("Top query names", qnames, (0.52, 0.18, 0.30)),
+            ("Top record types", rtypes, (0.28, 0.18, 0.54)),
+        ]
+    )
+)
 
 # Three tables
-story.append(flex_row([
-    ("HTTP methods", method_rows, method_ratios),
-    ("Security services", svc_rows, sec_ratios),
-    ("Security actions", rows_top, sec_ratios),
-]))
+story.append(
+    flex_row(
+        [
+            ("HTTP methods", method_rows, method_ratios),
+            ("Security services", svc_rows, sec_ratios),
+            ("Security actions", rows_top, sec_ratios),
+        ]
+    )
+)
 ```
 
 **Rules:** `len(tables)` must be 1, 2, or 3. Use 1 table only when you want auto-width (same as `table_with_bars`).
@@ -134,11 +145,15 @@ flex_row_section(story, tables)
 **Example:**
 
 ```python
-story.append(kpi_row([
-    ("Total requests", "94.5K"),
-    ("Bandwidth", "5.6 GB"),
-    ("Cache hit ratio", "19.0%", "R:▼5%"),  # optional indicator
-]))
+story.append(
+    kpi_row(
+        [
+            ("Total requests", "94.5K"),
+            ("Bandwidth", "5.6 GB"),
+            ("Cache hit ratio", "19.0%", "R:▼5%"),  # optional indicator
+        ]
+    )
+)
 ```
 
 **Indicator prefixes:**
