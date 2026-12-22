@@ -146,3 +146,37 @@ def test_cache_lock_refuses_symlinked_gate_without_nofollow(tmp_path: Path, monk
     monkeypatch.delattr(lock_module.os, "O_NOFOLLOW")
     with pytest.raises(OSError, match="not a regular file"), cache_lock(tmp_path, wait_seconds=0.1):
         pass
+
+
+def test_cache_lock_relocks_when_gate_was_replaced(tmp_path: Path, monkeypatch):
+    """If an older clean deleted the gate we locked, lock the new file instead."""
+    real = lock_module._gate_is_current
+    calls = {"n": 0}
+
+    def flaky(fd, path):
+        calls["n"] += 1
+        return False if calls["n"] == 1 else real(fd, path)
+
+    monkeypatch.setattr(lock_module, "_gate_is_current", flaky)
+    with cache_lock(tmp_path, wait_seconds=2.0):
+        assert calls["n"] == 2
+
+
+def test_cache_lock_gate_identity_detects_deleted_file(tmp_path: Path):
+    gate = tmp_path / ".lock.flock"
+    fd = lock_module._open_gate(gate)
+    try:
+        assert lock_module._gate_is_current(fd, gate)
+        gate.unlink()
+        gate.write_text("")
+        assert not lock_module._gate_is_current(fd, gate)
+    finally:
+        os.close(fd)
+
+
+def test_cache_lock_takes_over_own_leftover_pid_file(tmp_path: Path):
+    """A .lock with our own PID (a failed earlier unlink) must not block us."""
+    (tmp_path / ".lock").write_text(str(os.getpid()))
+    with cache_lock(tmp_path, wait_seconds=0.3):
+        pass
+    assert not (tmp_path / ".lock").exists()

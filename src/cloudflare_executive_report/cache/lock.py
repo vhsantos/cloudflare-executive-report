@@ -67,18 +67,30 @@ def _unlock(fd: int) -> None:
 def _open_gate(path: Path) -> int:
     """Open the gate file without following symlinks; it is never written to."""
     nofollow = getattr(os, "O_NOFOLLOW", 0)
-    if not nofollow and path.is_symlink():
-        # No O_NOFOLLOW here (Windows), so refuse a symlink up front
-        raise OSError(errno.EINVAL, f"Cache lock path is not a regular file: {path}")
     try:
         fd = os.open(str(path), os.O_CREAT | os.O_RDWR | nofollow, 0o666)
     except PermissionError:
         # Another user's gate in a shared cache: an OS lock only needs read access
         fd = os.open(str(path), os.O_RDONLY | nofollow)
-    if not stat.S_ISREG(os.fstat(fd).st_mode):
+    # Checked after opening too, since Windows has no O_NOFOLLOW
+    try:
+        is_link = stat.S_ISLNK(os.lstat(path).st_mode)
+    except FileNotFoundError:
+        is_link = False
+    if is_link or not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
         raise OSError(errno.EINVAL, f"Cache lock path is not a regular file: {path}")
     return fd
+
+
+def _gate_is_current(fd: int, path: Path) -> bool:
+    """True when *fd* is still the regular file at *path* (not deleted or swapped since)."""
+    try:
+        cur = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    mine = os.fstat(fd)
+    return stat.S_ISREG(cur.st_mode) and (cur.st_dev, cur.st_ino) == (mine.st_dev, mine.st_ino)
 
 
 def _is_pid_alive(pid: int) -> bool:
@@ -111,7 +123,8 @@ def _try_steal_stale_lock(lock_path: Path) -> bool:
             "Lock file %s exists but has unreadable PID; cannot verify staleness", lock_path
         )
         return False
-    if _is_pid_alive(pid):
+    # Our own PID can only be a file we failed to remove earlier, since we hold the gate
+    if pid != os.getpid() and _is_pid_alive(pid):
         return False
     log.warning("Removing stale lock file %s (PID %d is no longer running)", lock_path, pid)
     try:
@@ -162,12 +175,24 @@ def cache_lock(cache_root: Path, wait_seconds: float = 30.0) -> Generator[None, 
     cache_root.mkdir(parents=True, exist_ok=True)
     lock_path = cache_root / PID_FILENAME
     deadline = time.monotonic() + wait_seconds
-    gate_fd = _open_gate(cache_root / GATE_FILENAME)
+    gate_path = cache_root / GATE_FILENAME
+    while True:
+        gate_fd = _open_gate(gate_path)
+        try:
+            locked = _try_lock(gate_fd)
+        except OSError:
+            os.close(gate_fd)
+            raise
+        if locked:
+            # An older version's clean may have deleted the gate; then lock the new one
+            if _gate_is_current(gate_fd, gate_path):
+                break
+            _unlock(gate_fd)
+        os.close(gate_fd)
+        if time.monotonic() >= deadline:
+            raise CacheLockTimeout(f"Cache lock still held after {wait_seconds}s: {lock_path}")
+        time.sleep(0.25)
     try:
-        while not _try_lock(gate_fd):
-            if time.monotonic() >= deadline:
-                raise CacheLockTimeout(f"Cache lock still held after {wait_seconds}s: {lock_path}")
-            time.sleep(0.25)
         try:
             _acquire_pid_file(lock_path, deadline, wait_seconds)
             try:
