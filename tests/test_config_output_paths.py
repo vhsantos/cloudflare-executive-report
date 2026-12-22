@@ -6,7 +6,9 @@ from cloudflare_executive_report.config import (
     ExecutiveConfig,
     PdfConfig,
     PortfolioConfig,
+    ZoneEntry,
     save_config_template,
+    save_zones,
 )
 
 
@@ -46,10 +48,39 @@ def test_api_token_env_precedence_cf_report_over_cloudflare(monkeypatch) -> None
     assert cfg.api_token == "cfat_primary"
 
 
-def test_config_api_token_overrides_env(monkeypatch) -> None:
-    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "cfat_env_token")
+def test_cf_report_env_token_overrides_config(monkeypatch) -> None:
+    monkeypatch.setenv("CF_REPORT_API_TOKEN", "cfat_env_token")
+    cfg = AppConfig.from_yaml_dict({"api_token": "cfat_config_token", "zones": []})
+    assert cfg.api_token == "cfat_env_token"
+
+
+def test_shared_cloudflare_env_token_does_not_override_config(monkeypatch) -> None:
+    monkeypatch.delenv("CF_REPORT_API_TOKEN", raising=False)
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "cfat_wrangler_token")
     cfg = AppConfig.from_yaml_dict({"api_token": "cfat_config_token", "zones": []})
     assert cfg.api_token == "cfat_config_token"
+
+
+def test_template_placeholder_token_counts_as_empty(monkeypatch) -> None:
+    from cloudflare_executive_report.config import TEMPLATE_API_TOKEN
+
+    monkeypatch.delenv("CF_REPORT_API_TOKEN", raising=False)
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "cfat_env_token")
+    cfg = AppConfig.from_yaml_dict({"api_token": TEMPLATE_API_TOKEN, "zones": []})
+    assert cfg.api_token == "cfat_env_token"
+
+
+def test_config_api_token_used_without_env(monkeypatch) -> None:
+    monkeypatch.delenv("CF_REPORT_API_TOKEN", raising=False)
+    monkeypatch.delenv("CLOUDFLARE_API_TOKEN", raising=False)
+    cfg = AppConfig.from_yaml_dict({"api_token": "cfat_config_token", "zones": []})
+    assert cfg.api_token == "cfat_config_token"
+
+
+def test_config_ai_key_beats_shared_env_key(monkeypatch) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-env")
+    cfg = AppConfig.from_yaml_dict({"zones": [], "ai_summary": {"api_key": "sk-config"}})
+    assert cfg.ai_summary.api_key == "sk-config"
 
 
 def test_smtp_password_from_env_when_missing(monkeypatch) -> None:
@@ -58,7 +89,7 @@ def test_smtp_password_from_env_when_missing(monkeypatch) -> None:
     assert cfg.email.smtp_password == "smtp_env_password"
 
 
-def test_config_smtp_password_overrides_env(monkeypatch) -> None:
+def test_env_smtp_password_overrides_config(monkeypatch) -> None:
     monkeypatch.setenv("CF_REPORT_SMTP_PASSWORD", "smtp_env_password")
     cfg = AppConfig.from_yaml_dict(
         {
@@ -66,7 +97,7 @@ def test_config_smtp_password_overrides_env(monkeypatch) -> None:
             "email": {"enabled": True, "smtp_host": "x", "smtp_password": "smtp_cfg_password"},
         }
     )
-    assert cfg.email.smtp_password == "smtp_cfg_password"
+    assert cfg.email.smtp_password == "smtp_env_password"
 
 
 def test_to_yaml_dict_round_trip_disabled_rules() -> None:
@@ -184,3 +215,57 @@ def test_exclude_types_yaml_round_trip() -> None:
 def test_exclude_types_rejects_non_list() -> None:
     with pytest.raises(TypeError, match="exclude_types"):
         AppConfig.from_yaml_dict({"zones": [], "exclude_types": "email"})
+
+
+def test_save_zones_keeps_other_keys_and_skips_env_secrets(tmp_path, monkeypatch) -> None:
+    import yaml
+
+    monkeypatch.setenv("CF_REPORT_SMTP_PASSWORD", "smtp_env_password")
+    p = tmp_path / "config.yaml"
+    p.write_text(
+        "api_token: ''\nemail:\n  smtp_host: x\nai_summary:\n  api_key: sk-file\nzones: []\n",
+        encoding="utf-8",
+    )
+    save_zones([ZoneEntry(id="abc123", name="example.com")], p)
+    raw = yaml.safe_load(p.read_text(encoding="utf-8"))
+    assert raw["zones"] == [{"id": "abc123", "name": "example.com"}]
+    assert raw["ai_summary"]["api_key"] == "sk-file"
+    assert raw["api_token"] == ""
+    assert "smtp_password" not in raw["email"]
+
+
+def test_save_zones_new_file_is_owner_only(tmp_path) -> None:
+    p = tmp_path / "new" / "config.yaml"
+    save_zones([], p)
+    assert p.stat().st_mode & 0o777 == 0o600
+
+
+def test_save_config_template_is_owner_only(tmp_path) -> None:
+    p = tmp_path / "config.yaml"
+    save_config_template(AppConfig(api_token="cfat_secret"), p)
+    assert p.stat().st_mode & 0o777 == 0o600
+
+
+def test_save_zones_writes_through_symlink(tmp_path) -> None:
+    import yaml
+
+    target = tmp_path / "dotfiles" / "config.yaml"
+    target.parent.mkdir()
+    target.write_text("log_level: info\nzones: []\n", encoding="utf-8")
+    link = tmp_path / "config.yaml"
+    link.symlink_to(target)
+
+    save_zones([ZoneEntry(id="abc123", name="example.com")], link)
+
+    assert link.is_symlink()
+    raw = yaml.safe_load(target.read_text(encoding="utf-8"))
+    assert raw["zones"] == [{"id": "abc123", "name": "example.com"}]
+    assert raw["log_level"] == "info"
+
+
+def test_save_zones_keeps_existing_file_mode(tmp_path) -> None:
+    p = tmp_path / "config.yaml"
+    p.write_text("zones: []\n", encoding="utf-8")
+    p.chmod(0o640)
+    save_zones([], p)
+    assert p.stat().st_mode & 0o777 == 0o640

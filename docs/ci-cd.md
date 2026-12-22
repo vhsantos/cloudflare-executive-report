@@ -27,15 +27,14 @@ The tool supports environment variables for these sensitive values.
 | `CLOUDFLARE_API_TOKEN` | Cloudflare API token | Fallback name |
 | `CF_REPORT_SMTP_PASSWORD` | SMTP password | Preferred name |
 
-Notes:
-
-- If both `CF_REPORT_API_TOKEN` and `CLOUDFLARE_API_TOKEN` are set, the tool uses `CF_REPORT_API_TOKEN`.
-
 Precedence rule:
 
 ```txt
-config value > environment variable > empty string
+CF_REPORT_API_TOKEN > config api_token > CLOUDFLARE_API_TOKEN
+CF_REPORT_SMTP_PASSWORD > config smtp_password
 ```
+
+`CLOUDFLARE_API_TOKEN` is shared with other tools, so it is only a fallback when the config has no token.
 
 ### 2) The config file is not a secret
 

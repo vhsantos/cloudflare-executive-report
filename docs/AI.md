@@ -123,7 +123,7 @@ ai_summary:
   api_key: "sk-or-v1-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 ```
 
-> Priority: `OPENROUTER_API_KEY` env var → `OPENAI_API_KEY` env var → config file `api_key`
+> Priority: config file `api_key` → `OPENROUTER_API_KEY` env var → `OPENAI_API_KEY` env var
 
 ### Get your free API key
 

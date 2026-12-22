@@ -27,6 +27,7 @@ DEFAULT_EMAIL_BODY_TEMPLATE = (
     "Cloudflare Report Tool\n"
 )
 _HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+TEMPLATE_API_TOKEN = "cfat_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 
 
 def parse_hex_color(
@@ -285,11 +286,13 @@ class AppConfig:
     def from_yaml_dict(cls, data: dict[str, Any]) -> AppConfig:
         if not isinstance(data, dict):
             raise ValueError("Config root must be a mapping")
-        env_api_token = (os.environ.get("CF_REPORT_API_TOKEN") or "").strip() or (
-            os.environ.get("CLOUDFLARE_API_TOKEN") or ""
-        ).strip()
+        # CF_REPORT_* is ours, so it wins; CLOUDFLARE_API_TOKEN is shared with other tools
+        env_own_token = (os.environ.get("CF_REPORT_API_TOKEN") or "").strip()
+        env_shared_token = (os.environ.get("CLOUDFLARE_API_TOKEN") or "").strip()
         raw_api_token = str(data.get("api_token") or "").strip()
-        api_token = raw_api_token or env_api_token
+        if raw_api_token == TEMPLATE_API_TOKEN:
+            raw_api_token = ""
+        api_token = env_own_token or raw_api_token or env_shared_token
         zones_raw = data.get("zones") or []
         zones = [ZoneEntry(id=str(z["id"]), name=str(z["name"])) for z in zones_raw]
 
@@ -365,12 +368,12 @@ class AppConfig:
         raw_recipients = email_raw.get("recipients")
         recipients = [str(x) for x in raw_recipients] if isinstance(raw_recipients, list) else []
 
-        smtp_host = str(email_raw.get("smtp_host") or "").strip() or env_smtp_host
-        smtp_port_raw = email_raw.get("smtp_port") or env_smtp_port
-        smtp_port = int(smtp_port_raw) if smtp_port_raw is not None else 587
-        smtp_user = str(email_raw.get("smtp_user") or "").strip() or env_smtp_user
-        smtp_password = str(email_raw.get("smtp_password") or "").strip() or env_smtp_password
-        smtp_from = str(email_raw.get("smtp_from") or "").strip() or env_smtp_from
+        smtp_host = env_smtp_host or str(email_raw.get("smtp_host") or "").strip()
+        smtp_port_raw = (env_smtp_port or "").strip() or email_raw.get("smtp_port")
+        smtp_port = int(smtp_port_raw) if smtp_port_raw else 587
+        smtp_user = env_smtp_user or str(email_raw.get("smtp_user") or "").strip()
+        smtp_password = env_smtp_password or str(email_raw.get("smtp_password") or "").strip()
+        smtp_from = env_smtp_from or str(email_raw.get("smtp_from") or "").strip()
 
         raw_subject = email_raw.get("subject")
         email_subject = DEFAULT_EMAIL_SUBJECT_TEMPLATE if raw_subject is None else str(raw_subject)
@@ -403,7 +406,7 @@ class AppConfig:
         if not isinstance(ai_summary_raw, dict):
             raise ValueError("ai_summary must be a mapping")
 
-        # Resolve API key: config file → env vars (in that priority order).
+        # Resolve API key: config file first; these env vars are shared with other tools.
         env_ai_api_key = (os.environ.get("OPENROUTER_API_KEY") or "").strip() or (
             os.environ.get("OPENAI_API_KEY") or ""
         ).strip()
@@ -502,24 +505,41 @@ def load_config(path: Path | None = None) -> AppConfig:
     return AppConfig.from_yaml_dict(data)
 
 
-def save_config(cfg: AppConfig, path: Path | None = None) -> None:
-    """Save the current AppConfig to a YAML file."""
+def _write_config_text(path: Path, text: str) -> None:
+    """Atomically write config text; new files are owner-only since they may hold secrets."""
+    # Write to the symlink target so dotfile-managed configs keep their link
+    path = path.resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode = (path.stat().st_mode & 0o777) if path.exists() else 0o600
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.chmod(tmp, mode)
+    tmp.replace(path)
+
+
+def save_zones(zones: list[ZoneEntry], path: Path | None = None) -> None:
+    """Update only the ``zones`` list in the config file, leaving every other key as written.
+
+    Re-serialising the whole AppConfig would persist env-provided secrets to disk.
+    """
     p = path or default_config_path()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    with p.open("w", encoding="utf-8") as f:
-        yaml.safe_dump(
-            cfg.to_yaml_dict(),
-            f,
-            default_flow_style=False,
-            allow_unicode=True,
-            sort_keys=False,
-        )
+    raw: dict[str, Any] = {}
+    if p.is_file():
+        with p.open(encoding="utf-8") as f:
+            loaded = yaml.safe_load(f)
+        if loaded is not None and not isinstance(loaded, dict):
+            raise ValueError("Config root must be a mapping")
+        raw = loaded or {}
+    raw["zones"] = [{"id": z.id, "name": z.name} for z in zones]
+    text = yaml.safe_dump(raw, default_flow_style=False, allow_unicode=True, sort_keys=False)
+    _write_config_text(p, text)
 
 
 def save_config_template(cfg: AppConfig, path: Path | None = None) -> None:
     """Write config template YAML with explanatory comments."""
     p = path or default_config_path()
-    p.parent.mkdir(parents=True, exist_ok=True)
     body = yaml.safe_dump(
         cfg.to_yaml_dict(),
         default_flow_style=False,
@@ -541,10 +561,10 @@ def save_config_template(cfg: AppConfig, path: Path | None = None) -> None:
         body.rstrip(),
         "",
     ]
-    p.write_text("\n".join(lines), encoding="utf-8")
+    _write_config_text(p, "\n".join(lines))
 
 
 def template_config() -> AppConfig:
     return AppConfig(
-        api_token="cfat_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        api_token=TEMPLATE_API_TOKEN,
     )
