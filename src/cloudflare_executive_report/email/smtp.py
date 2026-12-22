@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import smtplib
 import ssl
@@ -89,6 +90,14 @@ def validate_email_config_for_send(cfg: EmailConfig) -> None:
         raise ValueError(msg)
 
 
+def _peer_is_loopback(client: smtplib.SMTP) -> bool:
+    try:
+        peer = client.sock.getpeername()[0] if client.sock else ""
+        return ipaddress.ip_address(str(peer).split("%")[0]).is_loopback
+    except (OSError, ValueError):
+        return False
+
+
 @contextmanager
 def _smtp_session(cfg: EmailConfig) -> Iterator[smtplib.SMTP | smtplib.SMTP_SSL]:
     """Open an SMTP or SMTP_SSL session, STARTTLS when configured, then login if user set."""
@@ -110,6 +119,10 @@ def _smtp_session(cfg: EmailConfig) -> Iterator[smtplib.SMTP | smtplib.SMTP_SSL]
             client.ehlo()
         user = (cfg.smtp_user or "").strip()
         if user:
+            if not cfg.smtp_ssl and not cfg.smtp_starttls and not _peer_is_loopback(client):
+                # The name looked local but the connection is not, so keep the password off the wire
+                msg = "refusing to send the SMTP password unencrypted to a non-loopback address"
+                raise ValueError(msg)
             client.login(user, cfg.smtp_password or "")
         yield client
     finally:

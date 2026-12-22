@@ -178,3 +178,25 @@ def test_validate_email_config_allows_plain_without_login_or_on_loopback(
     host: str, user: str
 ) -> None:
     validate_email_config_for_send(_plain_cfg(host, user))
+
+
+@pytest.mark.parametrize(
+    ("peer", "allowed"),
+    [("127.0.0.1", True), ("::1", True), ("203.0.113.5", False), ("fe80::1%eth0", False)],
+)
+def test_plain_login_checks_connected_peer(peer: str, allowed: bool) -> None:
+    """A 'localhost' name that resolves to a remote address must not get the password."""
+    from cloudflare_executive_report.email.smtp import _smtp_session
+
+    cfg = _plain_cfg("localhost", "u@example.com")
+    with patch("cloudflare_executive_report.email.smtp.smtplib.SMTP") as smtp_cls:
+        client = smtp_cls.return_value
+        client.sock.getpeername.return_value = (peer, 25)
+        if allowed:
+            with _smtp_session(cfg):
+                pass
+            client.login.assert_called_once()
+        else:
+            with pytest.raises(ValueError, match="non-loopback"), _smtp_session(cfg):
+                pass
+            client.login.assert_not_called()
