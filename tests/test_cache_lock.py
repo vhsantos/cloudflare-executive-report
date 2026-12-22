@@ -20,8 +20,7 @@ def test_cache_lock_basic(tmp_path: Path):
         pid = int(lock_path.read_text().strip())
         assert pid == os.getpid()
 
-    # The file is kept on purpose; the lock itself is released
-    assert lock_path.exists()
+    assert not lock_path.exists()
     with cache_lock(tmp_path, wait_seconds=0.1):
         pass
 
@@ -57,6 +56,7 @@ def test_cache_lock_stale_recovery(tmp_path: Path):
 
     # Should be fast (not wait the full 1.0s)
     assert time.monotonic() - start_time < 0.5
+    assert not lock_path.exists()
 
 
 def test_cache_lock_released_after_exception(tmp_path: Path):
@@ -93,3 +93,46 @@ def test_cache_lock_held_by_other_process_until_it_dies(tmp_path: Path):
         holder.wait()
     with cache_lock(tmp_path, wait_seconds=2.0):
         assert int((tmp_path / ".lock").read_text().strip()) == os.getpid()
+
+
+def test_cache_lock_waits_for_old_version_pid_lock(tmp_path: Path):
+    """A live PID written by an older version (no OS lock) still blocks us."""
+    (tmp_path / ".lock").write_text(str(os.getppid()))
+    with pytest.raises(CacheLockTimeout), cache_lock(tmp_path, wait_seconds=0.3):
+        pass
+
+
+def test_cache_lock_retries_when_file_was_replaced(tmp_path: Path, monkeypatch):
+    """If the file we locked was deleted (older version releasing), lock the new one instead."""
+    real = lock_module._still_current
+    calls = {"n": 0}
+
+    def flaky(fd, path):
+        calls["n"] += 1
+        return False if calls["n"] == 1 else real(fd, path)
+
+    monkeypatch.setattr(lock_module, "_still_current", flaky)
+    with cache_lock(tmp_path, wait_seconds=2.0):
+        assert calls["n"] == 2
+
+
+def test_cache_lock_refuses_symlink(tmp_path: Path):
+    target = tmp_path / "precious.txt"
+    target.write_text("keep me")
+    (tmp_path / ".lock").symlink_to(target)
+    with pytest.raises(OSError), cache_lock(tmp_path, wait_seconds=0.1):
+        pass
+    assert target.read_text() == "keep me"
+
+
+def test_cache_lock_reports_real_os_errors(tmp_path: Path, monkeypatch):
+    """Errors other than contention must surface instead of looking like a busy lock."""
+    import errno
+    import fcntl
+
+    def boom(fd, op):
+        raise OSError(errno.ENOLCK, "No locks available")
+
+    monkeypatch.setattr(fcntl, "flock", boom)
+    with pytest.raises(OSError, match="No locks available"), cache_lock(tmp_path, wait_seconds=5):
+        pass
