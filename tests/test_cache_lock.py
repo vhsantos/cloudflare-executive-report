@@ -1,54 +1,182 @@
+import errno
 import os
+import subprocess
+import sys
 import time
 from pathlib import Path
 
 import pytest
 
+from cloudflare_executive_report.cache import lock as lock_module
 from cloudflare_executive_report.cache.lock import CacheLockTimeout, cache_lock
 
 
 def test_cache_lock_basic(tmp_path: Path):
-    """Test that we can acquire and release the lock."""
+    """The PID file holds our PID while locked and is removed on release."""
     lock_path = tmp_path / ".lock"
 
     with cache_lock(tmp_path):
-        assert lock_path.exists()
-        # Verify PID is in the file
-        pid = int(lock_path.read_text().strip())
-        assert pid == os.getpid()
+        assert int(lock_path.read_text().strip()) == os.getpid()
 
     assert not lock_path.exists()
+    # The OS-lock gate file stays; it is never written to
+    assert (tmp_path / ".lock.flock").exists()
+    with cache_lock(tmp_path, wait_seconds=0.1):
+        pass
 
 
 def test_cache_lock_contention(tmp_path: Path):
-    """Test that a second lock wait fails after timeout."""
-    with cache_lock(tmp_path):  # noqa: SIM117
-        # Try to acquire again with a very short timeout
-        with pytest.raises(CacheLockTimeout):
-            with cache_lock(tmp_path, wait_seconds=0.1):
-                pass
+    """A second lock in the same process times out while the first is held."""
+    with cache_lock(tmp_path), pytest.raises(CacheLockTimeout):  # noqa: SIM117
+        with cache_lock(tmp_path, wait_seconds=0.1):
+            pass
 
 
 def test_cache_lock_stale_recovery(tmp_path: Path):
-    """Test that we can steal a lock from a dead PID."""
+    """A PID file left by a dead process is taken over quickly."""
     lock_path = tmp_path / ".lock"
+    lock_path.write_text("999999")
 
-    # Manually create a lock file with a PID that (likely) doesn't exist.
-    # We use a very high PID or one we know is dead.
-    # On Linux, /proc/sys/kernel/pid_max is usually 32768 or higher.
-    # We'll use a PID that is not running.
-    stale_pid = 999999
-
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    lock_path.write_text(str(stale_pid))
-
-    # This should detect the PID is dead and take the lock.
     start_time = time.monotonic()
     with cache_lock(tmp_path, wait_seconds=1.0):
-        assert lock_path.exists()
-        current_pid = int(lock_path.read_text().strip())
-        assert current_pid == os.getpid()
+        assert int(lock_path.read_text().strip()) == os.getpid()
 
-    # Should be fast (not wait the full 1.0s)
     assert time.monotonic() - start_time < 0.5
     assert not lock_path.exists()
+
+
+def test_cache_lock_released_after_exception(tmp_path: Path):
+    with pytest.raises(RuntimeError), cache_lock(tmp_path):
+        raise RuntimeError("boom")
+    with cache_lock(tmp_path, wait_seconds=0.1):
+        pass
+
+
+def test_cache_lock_waits_for_old_version_pid_lock(tmp_path: Path):
+    """A live PID written by an older version (PID file only) still blocks us."""
+    (tmp_path / ".lock").write_text(str(os.getppid()))
+    with pytest.raises(CacheLockTimeout), cache_lock(tmp_path, wait_seconds=0.3):
+        pass
+    # Never remove a PID file that is not ours
+    assert (tmp_path / ".lock").read_text() == str(os.getppid())
+
+
+def test_cache_lock_release_keeps_file_taken_over_by_another_process(tmp_path: Path):
+    with cache_lock(tmp_path):
+        (tmp_path / ".lock").write_text(str(os.getppid()))
+    assert (tmp_path / ".lock").read_text() == str(os.getppid())
+
+
+def test_cache_lock_refuses_symlinked_gate(tmp_path: Path):
+    target = tmp_path / "precious.txt"
+    target.write_text("keep me")
+    (tmp_path / ".lock.flock").symlink_to(target)
+    with pytest.raises(OSError), cache_lock(tmp_path, wait_seconds=0.1):
+        pass
+    assert target.read_text() == "keep me"
+
+
+def test_cache_lock_symlinked_pid_file_is_not_overwritten(tmp_path: Path):
+    target = tmp_path / "precious.txt"
+    target.write_text("keep me")
+    (tmp_path / ".lock").symlink_to(target)
+    with pytest.raises(CacheLockTimeout), cache_lock(tmp_path, wait_seconds=0.3):
+        pass
+    assert target.read_text() == "keep me"
+
+
+def test_cache_lock_reports_real_os_errors(tmp_path: Path, monkeypatch):
+    """Errors other than contention must surface instead of looking like a busy lock."""
+    import fcntl
+
+    def boom(fd, op):
+        raise OSError(errno.ENOLCK, "No locks available")
+
+    monkeypatch.setattr(fcntl, "flock", boom)
+    with pytest.raises(OSError, match="No locks available"), cache_lock(tmp_path, wait_seconds=5):
+        pass
+
+
+def test_cache_lock_held_by_other_process_until_it_dies(tmp_path: Path):
+    """Another process holding the lock blocks us; once it is killed we take over."""
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import sys, time; from pathlib import Path; "
+            "from cloudflare_executive_report.cache.lock import cache_lock; "
+            "cm = cache_lock(Path(sys.argv[1])); cm.__enter__(); "
+            "print('locked', flush=True); time.sleep(60)",
+            str(tmp_path),
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+        # Make the child import the same package copy as this test run
+        env={**os.environ, "PYTHONPATH": str(Path(lock_module.__file__).parents[2])},
+    )
+    try:
+        assert holder.stdout is not None
+        assert holder.stdout.readline().strip() == "locked"
+        with pytest.raises(CacheLockTimeout), cache_lock(tmp_path, wait_seconds=0.3):
+            pass
+    finally:
+        holder.kill()
+        holder.wait()
+    with cache_lock(tmp_path, wait_seconds=2.0):
+        assert int((tmp_path / ".lock").read_text().strip()) == os.getpid()
+
+
+def test_cache_lock_pid_write_failure_leaves_no_file(tmp_path: Path, monkeypatch):
+    def full(fd, data):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(lock_module.os, "write", full)
+    with pytest.raises(OSError, match="No space left"), cache_lock(tmp_path, wait_seconds=1):
+        pass
+    monkeypatch.undo()
+    assert not (tmp_path / ".lock").exists()
+    with cache_lock(tmp_path, wait_seconds=0.5):
+        pass
+
+
+def test_cache_lock_refuses_symlinked_gate_without_nofollow(tmp_path: Path, monkeypatch):
+    target = tmp_path / "precious.txt"
+    target.write_text("keep me")
+    (tmp_path / ".lock.flock").symlink_to(target)
+    monkeypatch.delattr(lock_module.os, "O_NOFOLLOW")
+    with pytest.raises(OSError, match="not a regular file"), cache_lock(tmp_path, wait_seconds=0.1):
+        pass
+
+
+def test_cache_lock_relocks_when_gate_was_replaced(tmp_path: Path, monkeypatch):
+    """If an older clean deleted the gate we locked, lock the new file instead."""
+    real = lock_module._gate_is_current
+    calls = {"n": 0}
+
+    def flaky(fd, path):
+        calls["n"] += 1
+        return False if calls["n"] == 1 else real(fd, path)
+
+    monkeypatch.setattr(lock_module, "_gate_is_current", flaky)
+    with cache_lock(tmp_path, wait_seconds=2.0):
+        assert calls["n"] == 2
+
+
+def test_cache_lock_gate_identity_detects_deleted_file(tmp_path: Path):
+    gate = tmp_path / ".lock.flock"
+    fd = lock_module._open_gate(gate)
+    try:
+        assert lock_module._gate_is_current(fd, gate)
+        gate.unlink()
+        gate.write_text("")
+        assert not lock_module._gate_is_current(fd, gate)
+    finally:
+        os.close(fd)
+
+
+def test_cache_lock_takes_over_own_leftover_pid_file(tmp_path: Path):
+    """A .lock with our own PID (a failed earlier unlink) must not block us."""
+    (tmp_path / ".lock").write_text(str(os.getpid()))
+    with cache_lock(tmp_path, wait_seconds=0.3):
+        pass
+    assert not (tmp_path / ".lock").exists()
