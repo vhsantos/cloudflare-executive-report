@@ -824,17 +824,14 @@ def cmd_validate(
 
     # Permissions an enabled stream needs whose probe did not return OK (skipped, error, 429...)
     unverified = [r.permission for r in results if r.used_by and r.status != STATUS_OK]
-    if ok_count == 0:
-        typer.echo(
-            "Error: no permission could be verified (see the table above).",
-            err=True,
-        )
-        raise typer.Exit(exits.GENERAL_ERROR)
     if unverified:
         typer.echo("Could not verify these permissions:", err=True)
         for perm in unverified:
             typer.echo(f"  - {perm}", err=True)
-    else:
+    if ok_count == 0:
+        typer.echo("Error: no permission could be verified.", err=True)
+        raise typer.Exit(exits.GENERAL_ERROR)
+    if not unverified:
         typer.echo("All required permissions are available.")
 
     if results.write_access_detected:

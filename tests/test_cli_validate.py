@@ -59,6 +59,9 @@ def test_validate_fails_when_nothing_verified(monkeypatch: pytest.MonkeyPatch) -
     assert result.exit_code == exits.GENERAL_ERROR
     assert "All required permissions are available." not in result.output
     assert "no permission could be verified" in result.output
+    assert "Could not verify these permissions:" in result.output
+    assert "  - A" in result.output
+    assert "  - B" in result.output
 
 
 def test_validate_lists_unverified_without_claiming_success(
