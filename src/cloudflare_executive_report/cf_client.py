@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import logging
 import math
 import time
@@ -90,6 +91,8 @@ class CloudflareClient:
             timeout=httpx.Timeout(timeout),
             headers={"Authorization": f"Bearer {api_token}"},
         )
+        # Current-state lists are the same for every day synced in one run, so fetch them once
+        self._list_cache: dict[tuple[str, ...], list[dict[str, Any]]] = {}
 
     def close(self) -> None:
         self._sdk.close()
@@ -209,22 +212,25 @@ class CloudflareClient:
         self, zone_id: str, *, per_page: int = 100, record_type: str | None = None
     ) -> list[dict[str, Any]]:
         """List all DNS records for a zone via SDK pagination."""
-        if self._verbose:
-            log.debug(
-                "SDK dns.records.list zone_id=%s per_page=%s type=%s",
-                zone_id,
-                per_page,
-                record_type,
-            )
-        try:
-            kwargs: dict[str, Any] = {"zone_id": zone_id, "per_page": per_page}
-            if record_type:
-                kwargs["type"] = record_type
-            page = self._sdk.dns.records.list(**kwargs)
-            return [item.model_dump() for item in page]
-        except Exception as e:
-            _map_sdk_exception(e)
-            raise
+        key = ("dns_records", zone_id, str(per_page), record_type or "")
+        if key not in self._list_cache:
+            if self._verbose:
+                log.debug(
+                    "SDK dns.records.list zone_id=%s per_page=%s type=%s",
+                    zone_id,
+                    per_page,
+                    record_type,
+                )
+            try:
+                kwargs: dict[str, Any] = {"zone_id": zone_id, "per_page": per_page}
+                if record_type:
+                    kwargs["type"] = record_type
+                page = self._sdk.dns.records.list(**kwargs)
+                self._list_cache[key] = [item.model_dump() for item in page]
+            except Exception as e:
+                _map_sdk_exception(e)
+                raise
+        return copy.deepcopy(self._list_cache[key])
 
     def list_zone_certificate_packs(self, zone_id: str) -> list[dict[str, Any]]:
         """List zone certificate packs via SDK (v5+).
@@ -232,14 +238,17 @@ class CloudflareClient:
         Requires cloudflare>=5.2. Items are Pydantic models serialized via
         model_dump() to ensure downstream code always receives plain dicts.
         """
-        if self._verbose:
-            log.debug("SDK ssl.certificate_packs.list zone_id=%s", zone_id)
-        try:
-            page = self._sdk.ssl.certificate_packs.list(zone_id=zone_id, status="all")
-            return [item.model_dump() for item in page]
-        except Exception as e:
-            _map_sdk_exception(e)
-            raise
+        key = ("certificate_packs", zone_id)
+        if key not in self._list_cache:
+            if self._verbose:
+                log.debug("SDK ssl.certificate_packs.list zone_id=%s", zone_id)
+            try:
+                page = self._sdk.ssl.certificate_packs.list(zone_id=zone_id, status="all")
+                self._list_cache[key] = [item.model_dump() for item in page]
+            except Exception as e:
+                _map_sdk_exception(e)
+                raise
+        return copy.deepcopy(self._list_cache[key])
 
     def get_email_routing_settings(self, zone_id: str) -> dict[str, Any]:
         """Get Email Routing settings for a zone via SDK."""
