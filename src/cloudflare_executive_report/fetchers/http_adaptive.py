@@ -325,7 +325,7 @@ class HttpAdaptiveFetcher:
                 ],
                 True,
             )
-        except CloudflareAPIError as e:
+        except (CloudflareAPIError, CloudflareAuthError) as e:
             return (
                 [],
                 [f"Could not fetch today's adaptive HTTP data for zone {zone_name}: {e}"],

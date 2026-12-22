@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import logging
+import math
 import time
-from typing import Any, cast
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
+from typing import Any
 
 import httpx
 from cloudflare import (
@@ -26,6 +29,8 @@ BACKOFF_429 = (1, 2, 4, 8, 16, 32)
 MAX_429_RETRIES = 3
 NETWORK_RETRIES = 3
 NETWORK_BACKOFF = (1.0, 2.0, 4.0)
+RETRYABLE_STATUS = frozenset({500, 502, 503, 504})
+MAX_RETRY_AFTER_SECONDS = 60.0
 
 AUTH_MESSAGE = "Invalid or missing permissions. Required: Zone:Read, Analytics:Read"
 
@@ -266,97 +271,112 @@ class CloudflareClient:
         """
         Execute a GraphQL query against the Cloudflare Analytics API.
 
-        Handles retries for network errors and 429 rate limits.
+        429s, 5xx and network errors share one retry loop, each with its own retry budget.
         """
         payload = {"query": query, "variables": variables}
-        last_network: Exception | None = None
-        for net_attempt in range(NETWORK_RETRIES + 1):
+        rate_limit_retries = 0
+        transient_retries = 0
+        label = "GraphQL"
+        while True:
             t0 = time.perf_counter()
             try:
                 resp = self._http.post(GRAPHQL_URL, json=payload)
-                self._log_graphql_response(resp, "GraphQL", time.perf_counter() - t0)
-                if resp.status_code in (401, 403):
-                    raise CloudflareAuthError(AUTH_MESSAGE)
-                if resp.status_code == 429:
-                    return self._graphql_after_429(payload, resp)
-                resp.raise_for_status()
-                body = resp.json()
-            except CloudflareAuthError:
-                raise
-            except CloudflareRateLimitError:
-                raise
-            except (httpx.TimeoutException, httpx.NetworkError) as e:
-                last_network = e
-                if net_attempt < NETWORK_RETRIES:
-                    time.sleep(NETWORK_BACKOFF[min(net_attempt, len(NETWORK_BACKOFF) - 1)])
+            # RemoteProtocolError is a dropped connection, not a NetworkError subclass in httpx
+            except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError) as e:
+                if transient_retries < NETWORK_RETRIES:
+                    time.sleep(_backoff(NETWORK_BACKOFF, transient_retries))
+                    transient_retries += 1
+                    label = "GraphQL retry"
                     continue
                 raise CloudflareAPIError(f"Network error after retries: {e}") from e
-            except httpx.HTTPStatusError as e:
-                # Retry 5xx server errors like 503 "too many queries"
-                if e.response.status_code in (500, 502, 503, 504) and net_attempt < NETWORK_RETRIES:
-                    time.sleep(NETWORK_BACKOFF[min(net_attempt, len(NETWORK_BACKOFF) - 1)])
-                    continue
+            self._log_graphql_response(resp, label, time.perf_counter() - t0)
+            label = "GraphQL retry"
 
-                # Include CF-Ray in all HTTP errors
-                ray_id = e.response.headers.get("cf-ray", "unknown")
-                msg = f"HTTP {e.response.status_code}: "
-                msg += f"{_truncate(e.response.text)} (cf-ray: {ray_id})"
-
-                raise CloudflareAPIError(msg) from e
-
-            errs = body.get("errors")
-            if errs:
-                msg = errs[0].get("message", str(errs))
-                low = msg.lower()
-
-                # Parsing / Validation
-                if "iso8601" in low or "datetime" in low:
-                    raise CloudflareAPIError(
-                        f"Date format error (use YYYY-MM-DD for filters): {msg}"
-                    ) from None
-
-                if (
-                    "not authorized" in low
-                    or "unauthorized" in low
-                    or "permission" in low
-                    or "does not have access" in low
-                ):
-                    raise CloudflareAuthError(f"Permission denied: {msg}") from None
-                raise CloudflareAPIError(msg)
-            return cast(dict[str, Any], body["data"])
-        raise CloudflareAPIError(str(last_network))
-
-    def _graphql_after_429(self, payload: dict[str, Any], first: httpx.Response) -> dict[str, Any]:
-        ra = first.headers.get("retry-after")
-        for i in range(MAX_429_RETRIES):
-            sleep_s = BACKOFF_429[min(i, len(BACKOFF_429) - 1)]
-            log.debug(
-                "429 GraphQL; sleeping %ss (retry %s/%s)",
-                sleep_s,
-                i + 1,
-                MAX_429_RETRIES,
-            )
-            time.sleep(sleep_s)
-            t0 = time.perf_counter()
-            resp = self._http.post(GRAPHQL_URL, json=payload)
-            self._log_graphql_response(resp, "GraphQL retry", time.perf_counter() - t0)
-            if resp.status_code in (401, 403):
+            status = resp.status_code
+            if status in (401, 403):
                 raise CloudflareAuthError(AUTH_MESSAGE)
-            if resp.status_code == 429:
+            if status == 429:
+                retry_after = resp.headers.get("retry-after")
+                if rate_limit_retries >= MAX_429_RETRIES:
+                    raise CloudflareRateLimitError(
+                        "Rate limit exceeded after retries", retry_after=retry_after
+                    )
+                wait = _retry_after_seconds(retry_after)
+                if wait is None:
+                    wait = _backoff(BACKOFF_429, rate_limit_retries)
+                rate_limit_retries += 1
+                log.debug(
+                    "429 GraphQL; sleeping %ss (retry %s/%s)",
+                    wait,
+                    rate_limit_retries,
+                    MAX_429_RETRIES,
+                )
+                time.sleep(wait)
                 continue
-            resp.raise_for_status()
-            body = resp.json()
-            errs = body.get("errors")
-            if errs:
-                msg = errs[0].get("message", str(errs))
-                low = msg.lower()
-                if "iso8601" in low:
-                    raise CloudflareAPIError(
-                        f"Date format error (use YYYY-MM-DDT00:00:00Z): {msg}"
-                    ) from None
-                raise CloudflareAPIError(msg)
-            return cast(dict[str, Any], body["data"])
-        raise CloudflareRateLimitError(
-            "Rate limit exceeded after retries",
-            retry_after=ra,
-        )
+            # Covers 503 "too many queries", which often shows up while rate limited
+            if status in RETRYABLE_STATUS and transient_retries < NETWORK_RETRIES:
+                time.sleep(_backoff(NETWORK_BACKOFF, transient_retries))
+                transient_retries += 1
+                continue
+            if not resp.is_success:
+                ray_id = resp.headers.get("cf-ray", "unknown")
+                raise CloudflareAPIError(
+                    f"HTTP {status}: {_truncate(resp.text)} (cf-ray: {ray_id})"
+                )
+            return _parse_graphql_body(resp)
+
+
+def _backoff(schedule: tuple[float, ...], attempt: int) -> float:
+    return float(schedule[min(attempt, len(schedule) - 1)])
+
+
+def _retry_after_seconds(value: str | None) -> float | None:
+    """Parse Retry-After (seconds or HTTP date), capped so one header can't stall a run."""
+    if not value:
+        return None
+    try:
+        seconds = float(value)
+    except ValueError:
+        try:
+            when = parsedate_to_datetime(value)
+        except (TypeError, ValueError):
+            return None
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=UTC)
+        seconds = (when - datetime.now(UTC)).total_seconds()
+    # float() accepts "nan", which would survive the clamp and make time.sleep raise
+    if not math.isfinite(seconds):
+        return None if math.isnan(seconds) else MAX_RETRY_AFTER_SECONDS
+    return min(max(seconds, 0.0), MAX_RETRY_AFTER_SECONDS)
+
+
+def _parse_graphql_body(resp: httpx.Response) -> dict[str, Any]:
+    """Return ``data`` from a 2xx GraphQL response, mapping ``errors`` to client exceptions."""
+    ray_id = resp.headers.get("cf-ray", "unknown")
+    try:
+        body = resp.json()
+    except ValueError as e:
+        raise CloudflareAPIError(f"Invalid JSON from GraphQL API (cf-ray: {ray_id})") from e
+    if not isinstance(body, dict):
+        raise CloudflareAPIError(f"Unexpected GraphQL response shape (cf-ray: {ray_id})")
+
+    errs = body.get("errors")
+    if errs:
+        first = errs[0] if isinstance(errs, list) else errs
+        msg = str(first.get("message") or errs) if isinstance(first, dict) else str(errs)
+        low = msg.lower()
+        if "iso8601" in low or "datetime" in low:
+            raise CloudflareAPIError(f"Date format error (use YYYY-MM-DD for filters): {msg}")
+        if (
+            "not authorized" in low
+            or "unauthorized" in low
+            or "permission" in low
+            or "does not have access" in low
+        ):
+            raise CloudflareAuthError(f"Permission denied: {msg}")
+        raise CloudflareAPIError(msg)
+
+    data = body.get("data")
+    if not isinstance(data, dict):
+        raise CloudflareAPIError(f"GraphQL response has no data (cf-ray: {ray_id})")
+    return data

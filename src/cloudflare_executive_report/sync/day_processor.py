@@ -10,6 +10,7 @@ from typing import Any
 from cloudflare_executive_report.cache import CacheEnvelope, read_day_file, write_day_file
 from cloudflare_executive_report.cf_client import (
     CloudflareAPIError,
+    CloudflareAuthError,
     CloudflareClient,
     CloudflareRateLimitError,
 )
@@ -83,6 +84,13 @@ def process_day(
         )
         logging.warning("  %s %s %s rate-limited", zone_name, ds, name)
         return True
+    except CloudflareAuthError as e:
+        # The token was already accepted for the zone, so this is a missing per-stream permission
+        write_day_file(path, source="error", data=None, error=str(e))
+        logging.warning(
+            "  %s %s %s permission denied: %s (run `cf-report validate`)", zone_name, ds, name, e
+        )
+        return False
     except CloudflareAPIError as e:
         write_day_file(path, source="error", data=None, error=str(e))
         logging.warning("  %s %s %s error: %s", zone_name, ds, name, e)
