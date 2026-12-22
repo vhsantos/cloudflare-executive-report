@@ -1,4 +1,12 @@
-"""Exclusive cache directory lock (.lock)."""
+"""Exclusive cache directory lock.
+
+Two layers:
+
+- ``.lock.flock`` is an OS lock (``flock``, ``msvcrt`` on Windows) that serializes
+  every run of this version and is released by the OS if a run crashes.
+- ``.lock`` is the PID file older versions use. It is still taken (create-exclusive,
+  take over only from a dead PID) so mixed versions keep excluding each other.
+"""
 
 from __future__ import annotations
 
@@ -14,6 +22,8 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
+GATE_FILENAME = ".lock.flock"
+PID_FILENAME = ".lock"
 _CONTENTION_ERRNOS = frozenset(
     {errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES, getattr(errno, "EDEADLOCK", errno.EDEADLK)}
 )
@@ -54,7 +64,22 @@ def _unlock(fd: int) -> None:
             fcntl.flock(fd, fcntl.LOCK_UN)
 
 
+def _open_gate(path: Path) -> int:
+    """Open the gate file without following symlinks; it is never written to."""
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(str(path), os.O_CREAT | os.O_RDWR | nofollow, 0o666)
+    except PermissionError:
+        # Another user's gate in a shared cache: an OS lock only needs read access
+        fd = os.open(str(path), os.O_RDONLY | nofollow)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise OSError(errno.EINVAL, f"Cache lock path is not a regular file: {path}")
+    return fd
+
+
 def _is_pid_alive(pid: int) -> bool:
+    """Return True if a process with the given PID exists."""
     if pid <= 0:
         return False
     try:
@@ -62,91 +87,86 @@ def _is_pid_alive(pid: int) -> bool:
     except ProcessLookupError:
         return False
     except PermissionError:
+        # Process exists but we lack permission to signal it.
         return True
+    return True
+
+
+def _read_lock_pid(lock_path: Path) -> int | None:
+    """Read the PID stored in the lock file, or None if unreadable."""
+    try:
+        return int(lock_path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+
+
+def _try_steal_stale_lock(lock_path: Path) -> bool:
+    """Remove the PID file if its owner is gone; True when the caller should retry."""
+    pid = _read_lock_pid(lock_path)
+    if pid is None:
+        log.warning(
+            "Lock file %s exists but has unreadable PID; cannot verify staleness", lock_path
+        )
+        return False
+    if _is_pid_alive(pid):
+        return False
+    log.warning("Removing stale lock file %s (PID %d is no longer running)", lock_path, pid)
+    try:
+        lock_path.unlink(missing_ok=True)
     except OSError:
         return False
     return True
 
 
-def _open_lock_file(lock_path: Path) -> tuple[int, bool]:
-    """Open the lock file without following symlinks; return (fd, writable)."""
-    nofollow = getattr(os, "O_NOFOLLOW", 0)
-    try:
-        fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR | nofollow, 0o666)
-        writable = True
-    except PermissionError:
-        # Another user's lock file in a shared cache: locking only needs read access
-        fd = os.open(str(lock_path), os.O_RDONLY | nofollow)
-        writable = False
-    if not stat.S_ISREG(os.fstat(fd).st_mode):
-        os.close(fd)
-        raise OSError(errno.EINVAL, f"Cache lock path is not a regular file: {lock_path}")
-    return fd, writable
+def _acquire_pid_file(lock_path: Path, deadline: float, wait_seconds: float) -> None:
+    stale_checked = False
+    while True:
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except FileExistsError:
+            if not stale_checked:
+                stale_checked = True
+                if _try_steal_stale_lock(lock_path):
+                    continue
+            if time.monotonic() >= deadline:
+                raise CacheLockTimeout(
+                    f"Cache lock still held after {wait_seconds}s: {lock_path}"
+                ) from None
+            time.sleep(0.25)
+            continue
+        try:
+            os.write(fd, str(os.getpid()).encode())
+        finally:
+            os.close(fd)
+        return
 
 
-def _still_current(fd: int, lock_path: Path) -> bool:
-    """True when *fd* is still the file at *lock_path* (an old version may have deleted it)."""
-    try:
-        cur = os.stat(lock_path, follow_symlinks=False)
-    except FileNotFoundError:
-        return False
-    mine = os.fstat(fd)
-    return (cur.st_dev, cur.st_ino) == (mine.st_dev, mine.st_ino)
-
-
-def _held_by_old_version(fd: int) -> bool:
-    """True when the file names another live process: an older version that locks by PID only."""
-    try:
-        os.lseek(fd, 0, os.SEEK_SET)
-        content = os.read(fd, 64).decode("utf-8", "replace").strip()
-    except OSError:
-        return False
-    if not content.isdigit():
-        return False
-    pid = int(content)
-    return pid != os.getpid() and _is_pid_alive(pid)
+def _release_pid_file(lock_path: Path) -> None:
+    # Only remove our own file, never one another process has since taken over
+    if _read_lock_pid(lock_path) == os.getpid():
+        with suppress(OSError):
+            lock_path.unlink()
 
 
 @contextmanager
 def cache_lock(cache_root: Path, wait_seconds: float = 30.0) -> Generator[None, None, None]:
-    """Acquire an exclusive lock on the cache directory.
-
-    The OS releases the lock when the holder exits or crashes. The holder's PID
-    is still written to ``.lock`` and the file removed on release, so older
-    versions that lock by PID file keep working alongside this one.
-    """
+    """Acquire an exclusive lock on the cache directory."""
     cache_root.mkdir(parents=True, exist_ok=True)
-    lock_path = cache_root / ".lock"
+    lock_path = cache_root / PID_FILENAME
     deadline = time.monotonic() + wait_seconds
-    while True:
-        fd, writable = _open_lock_file(lock_path)
-        acquired = False
-        try:
-            if _try_lock(fd) and _still_current(fd, lock_path) and not _held_by_old_version(fd):
-                acquired = True
-            else:
-                _unlock(fd)
-        finally:
-            if not acquired:
-                os.close(fd)
-        if acquired:
-            break
-        if time.monotonic() >= deadline:
-            raise CacheLockTimeout(f"Cache lock still held after {wait_seconds}s: {lock_path}")
-        time.sleep(0.25)
+    gate_fd = _open_gate(cache_root / GATE_FILENAME)
     try:
-        if writable:
-            # The PID is only for troubleshooting, so never fail the run over writing it
-            with suppress(OSError):
-                os.ftruncate(fd, 0)
-                os.lseek(fd, 0, os.SEEK_SET)
-                os.write(fd, str(os.getpid()).encode())
+        while not _try_lock(gate_fd):
+            if time.monotonic() >= deadline:
+                raise CacheLockTimeout(f"Cache lock still held after {wait_seconds}s: {lock_path}")
+            time.sleep(0.25)
         try:
-            yield
+            _acquire_pid_file(lock_path, deadline, wait_seconds)
+            try:
+                yield
+            finally:
+                _release_pid_file(lock_path)
         finally:
-            # Remove it while still locked; waiters on this inode see it is gone and retry
-            with suppress(OSError):
-                lock_path.unlink()
-            _unlock(fd)
+            _unlock(gate_fd)
     finally:
-        os.close(fd)
+        os.close(gate_fd)

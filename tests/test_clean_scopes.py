@@ -116,3 +116,16 @@ def test_run_clean_older_than_moves_index_earliest(tmp_path: Path):
     assert "cache" not in idx.streams
     # untouched when nothing was pruned
     assert idx.streams["security"] == IndexStream(earliest=new, latest=new)
+
+
+def test_run_clean_cache_all_keeps_lock_gate(tmp_path: Path):
+    cfg = _cfg(tmp_path)
+    root = cfg.cache_path()
+    (root / "abc123" / "2026-01-01").mkdir(parents=True)
+
+    code = run_clean(cfg, older_than=None, scope_cache=True, scope_history=False, quiet=True)
+
+    assert code == exits.SUCCESS
+    assert not (root / "abc123").exists()
+    # The gate is held during the wipe, so deleting it would let another run in
+    assert (root / ".lock.flock").exists()

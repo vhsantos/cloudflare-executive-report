@@ -32,6 +32,7 @@ from cloudflare_executive_report.cache import (
     save_zone_index,
     stream_latest,
 )
+from cloudflare_executive_report.cache.lock import GATE_FILENAME, PID_FILENAME
 from cloudflare_executive_report.cf_client import (
     CloudflareAPIError,
     CloudflareAuthError,
@@ -467,7 +468,7 @@ def run_clean(
             if older_than is None:
                 if scope_cache:
                     for child in cache_root.iterdir():
-                        if child.name == ".lock":
+                        if child.name in (PID_FILENAME, GATE_FILENAME):
                             continue
                         if child.is_dir():
                             shutil.rmtree(child)
