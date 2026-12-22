@@ -124,3 +124,25 @@ def test_cache_lock_held_by_other_process_until_it_dies(tmp_path: Path):
         holder.wait()
     with cache_lock(tmp_path, wait_seconds=2.0):
         assert int((tmp_path / ".lock").read_text().strip()) == os.getpid()
+
+
+def test_cache_lock_pid_write_failure_leaves_no_file(tmp_path: Path, monkeypatch):
+    def full(fd, data):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(lock_module.os, "write", full)
+    with pytest.raises(OSError, match="No space left"), cache_lock(tmp_path, wait_seconds=1):
+        pass
+    monkeypatch.undo()
+    assert not (tmp_path / ".lock").exists()
+    with cache_lock(tmp_path, wait_seconds=0.5):
+        pass
+
+
+def test_cache_lock_refuses_symlinked_gate_without_nofollow(tmp_path: Path, monkeypatch):
+    target = tmp_path / "precious.txt"
+    target.write_text("keep me")
+    (tmp_path / ".lock.flock").symlink_to(target)
+    monkeypatch.delattr(lock_module.os, "O_NOFOLLOW")
+    with pytest.raises(OSError, match="not a regular file"), cache_lock(tmp_path, wait_seconds=0.1):
+        pass

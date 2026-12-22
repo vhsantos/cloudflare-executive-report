@@ -67,6 +67,9 @@ def _unlock(fd: int) -> None:
 def _open_gate(path: Path) -> int:
     """Open the gate file without following symlinks; it is never written to."""
     nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if not nofollow and path.is_symlink():
+        # No O_NOFOLLOW here (Windows), so refuse a symlink up front
+        raise OSError(errno.EINVAL, f"Cache lock path is not a regular file: {path}")
     try:
         fd = os.open(str(path), os.O_CREAT | os.O_RDWR | nofollow, 0o666)
     except PermissionError:
@@ -136,8 +139,13 @@ def _acquire_pid_file(lock_path: Path, deadline: float, wait_seconds: float) -> 
             continue
         try:
             os.write(fd, str(os.getpid()).encode())
-        finally:
+        except OSError:
+            # An empty PID file could never be judged stale, so don't leave one behind
             os.close(fd)
+            with suppress(OSError):
+                lock_path.unlink()
+            raise
+        os.close(fd)
         return
 
 
