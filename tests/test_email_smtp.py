@@ -131,3 +131,19 @@ def test_send_pdf_report_email_uses_attachment_basename_only(tmp_path: Path) -> 
     assert len(attachments) == 1
     part = attachments[0]
     assert part.get_filename() == "report.pdf"
+
+
+def test_smtp_ssl_session_verifies_certificates() -> None:
+    import ssl
+
+    from cloudflare_executive_report.email.smtp import _smtp_session
+
+    cfg = EmailConfig(smtp_host="smtp.example.com", smtp_port=465, smtp_ssl=True)
+    with (
+        patch("cloudflare_executive_report.email.smtp.smtplib.SMTP_SSL") as smtp_ssl,
+        _smtp_session(cfg),
+    ):
+        pass
+    ctx = smtp_ssl.call_args.kwargs["context"]
+    assert ctx.verify_mode == ssl.CERT_REQUIRED
+    assert ctx.check_hostname is True

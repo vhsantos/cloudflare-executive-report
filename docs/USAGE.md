@@ -133,20 +133,23 @@ cover:
 
 ### Secrets and precedence
 
-For both `api_token` and `email.smtp_password`:
+Tool-specific `CF_REPORT_*` variables override the config file. Generic variables shared with
+other tools (`CLOUDFLARE_API_TOKEN`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY`) are only used when the
+config value is empty, so a token exported for wrangler or Terraform never replaces yours.
 
 ```txt
-config value > environment variable > empty string
+api_token:        CF_REPORT_API_TOKEN > config value > CLOUDFLARE_API_TOKEN
+email.smtp_*:     CF_REPORT_SMTP_* > config value
+ai_summary.api_key: config value > OPENROUTER_API_KEY > OPENAI_API_KEY
 ```
 
-`api_token` environment variables (used only if config is empty):
+The `init` placeholder token (`cfat_xxx...`) counts as empty.
 
-- `CF_REPORT_API_TOKEN` (preferred)
-- `CLOUDFLARE_API_TOKEN` (fallback)
+Email environment variables: `CF_REPORT_SMTP_HOST`, `CF_REPORT_SMTP_PORT`, `CF_REPORT_SMTP_USER`,
+`CF_REPORT_SMTP_PASSWORD`, `CF_REPORT_SMTP_FROM`.
 
-`smtp_password` environment variable (used only if config is empty):
-
-- `CF_REPORT_SMTP_PASSWORD`
+`cf-report zones add/remove` only rewrites the `zones` list, so secrets passed via environment
+variables are never written to the config file.
 
 ### Root fields
 

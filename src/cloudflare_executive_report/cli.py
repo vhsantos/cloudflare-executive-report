@@ -37,8 +37,8 @@ from cloudflare_executive_report.config import (
     default_config_path,
     load_config,
     parse_pdf_profile,
-    save_config,
     save_config_template,
+    save_zones,
     template_config,
 )
 from cloudflare_executive_report.fetchers.registry import (
@@ -488,7 +488,7 @@ def zones_add(
                     if z["id"] not in existing_ids:
                         cfg.zones.append(ZoneEntry(id=str(z["id"]), name=str(z["name"])))
                         added_count += 1
-                save_config(cfg)
+                save_zones(cfg.zones)
                 typer.echo(f"Added {added_count} new zones.")
                 return
 
@@ -508,7 +508,7 @@ def zones_add(
                 typer.echo("Zone already in config", err=True)
                 raise typer.Exit(exits.GENERAL_ERROR) from None
         cfg.zones.append(entry)
-        save_config(cfg)
+        save_zones(cfg.zones)
         typer.echo(f"Added {entry.name} ({entry.id})")
     except CloudflareAuthError as e:
         typer.echo(str(e), err=True)
@@ -546,7 +546,7 @@ def zones_remove(
         typer.echo("Zone not in config", err=True)
         raise typer.Exit(exits.GENERAL_ERROR) from None
     cfg.zones = new_z
-    save_config(cfg)
+    save_zones(cfg.zones)
     typer.echo("Removed")
 
 

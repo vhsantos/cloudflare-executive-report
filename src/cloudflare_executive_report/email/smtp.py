@@ -80,8 +80,12 @@ def _smtp_session(cfg: EmailConfig) -> Iterator[smtplib.SMTP | smtplib.SMTP_SSL]
     """Open an SMTP or SMTP_SSL session, STARTTLS when configured, then login if user set."""
     host = (cfg.smtp_host or "").strip()
     if cfg.smtp_ssl:
+        # Without an explicit context, SMTP_SSL skips certificate verification
         client: smtplib.SMTP | smtplib.SMTP_SSL = smtplib.SMTP_SSL(
-            host, cfg.smtp_port, timeout=SMTP_TIMEOUT_SECONDS
+            host,
+            cfg.smtp_port,
+            timeout=SMTP_TIMEOUT_SECONDS,
+            context=ssl.create_default_context(),
         )
     else:
         client = smtplib.SMTP(host, cfg.smtp_port, timeout=SMTP_TIMEOUT_SECONDS)

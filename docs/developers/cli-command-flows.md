@@ -187,11 +187,11 @@ flowchart TD
     F --> G{--id xor --name}
     G -- id --> H[get_zone]
     G -- name --> I[find_zone_by_name]
-    H --> J[dedupe + save_config]
+    H --> J[dedupe + save_zones]
     I --> J
     B -- remove --> K[load_config]
     K --> L[remove matching zone]
-    L --> M[save_config]
+    L --> M[save_zones]
 ```
 
 ## `cf-report init` flow
@@ -203,5 +203,5 @@ flowchart TD
     C -- yes --> X[error]
     C -- no --> D[prompt token]
     D --> E[template_config + set token]
-    E --> F[save_config]
+    E --> F[save_zones]
 ```
