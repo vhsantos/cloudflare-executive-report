@@ -6,6 +6,7 @@ import json
 import logging
 import shutil
 import sys
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -21,8 +22,10 @@ from cloudflare_executive_report.aggregators import (
 from cloudflare_executive_report.cache import (
     CacheEnvelope,
     CacheLockTimeout,
+    IndexStream,
     ZoneIndex,
     cache_lock,
+    index_path,
     load_zone_index,
     merge_stream_bounds,
     read_day_file,
@@ -407,6 +410,43 @@ def _run_sync_locked(
         return exits.SUCCESS
 
 
+def _reindex_after_prune(cache_root: Path, zone_dir: Path, cutoff: date) -> None:
+    """Move each stream's indexed earliest day past the pruned days, or drop the stream."""
+    zone_id = zone_dir.name
+    if (
+        not (zone_id.isascii() and zone_id.isalnum())
+        or not index_path(cache_root, zone_id).is_file()
+    ):
+        return
+    idx = load_zone_index(cache_root, zone_id, "")
+    cutoff_ds = format_ymd(cutoff)
+    kept_days = sorted(
+        d.name for d in zone_dir.iterdir() if d.is_dir() and d.name >= cutoff_ds and _is_ymd(d.name)
+    )
+    streams = dict(idx.streams)
+    for sid, bounds in idx.streams.items():
+        if sid not in FETCHER_REGISTRY or not bounds.earliest or bounds.earliest >= cutoff_ds:
+            continue
+        remaining = [
+            ds for ds in kept_days if day_cache_path(cache_root, zone_id, ds, sid).is_file()
+        ]
+        if not remaining:
+            streams.pop(sid)
+            continue
+        latest = bounds.latest if bounds.latest and bounds.latest >= remaining[0] else remaining[-1]
+        streams[sid] = IndexStream(earliest=remaining[0], latest=latest)
+    if streams != idx.streams:
+        save_zone_index(cache_root, replace(idx, streams=streams))
+
+
+def _is_ymd(name: str) -> bool:
+    try:
+        parse_ymd(name)
+    except ValueError:
+        return False
+    return True
+
+
 def run_clean(
     cfg: AppConfig,
     *,
@@ -461,6 +501,7 @@ def run_clean(
                         if d < cutoff:
                             shutil.rmtree(day_dir)
                             removed_cache += 1
+                    _reindex_after_prune(cache_root, zone_dir, cutoff)
             if scope_history and history_root.exists():
                 for report_file in history_root.glob("cf_report_*.json"):
                     stem = report_file.stem

@@ -1,9 +1,12 @@
 import os
+import subprocess
+import sys
 import time
 from pathlib import Path
 
 import pytest
 
+from cloudflare_executive_report.cache import lock as lock_module
 from cloudflare_executive_report.cache.lock import CacheLockTimeout, cache_lock
 
 
@@ -17,7 +20,10 @@ def test_cache_lock_basic(tmp_path: Path):
         pid = int(lock_path.read_text().strip())
         assert pid == os.getpid()
 
-    assert not lock_path.exists()
+    # The file is kept on purpose; the lock itself is released
+    assert lock_path.exists()
+    with cache_lock(tmp_path, wait_seconds=0.1):
+        pass
 
 
 def test_cache_lock_contention(tmp_path: Path):
@@ -30,7 +36,7 @@ def test_cache_lock_contention(tmp_path: Path):
 
 
 def test_cache_lock_stale_recovery(tmp_path: Path):
-    """Test that we can steal a lock from a dead PID."""
+    """A leftover lock file from a dead process does not block a new run."""
     lock_path = tmp_path / ".lock"
 
     # Manually create a lock file with a PID that (likely) doesn't exist.
@@ -51,4 +57,39 @@ def test_cache_lock_stale_recovery(tmp_path: Path):
 
     # Should be fast (not wait the full 1.0s)
     assert time.monotonic() - start_time < 0.5
-    assert not lock_path.exists()
+
+
+def test_cache_lock_released_after_exception(tmp_path: Path):
+    with pytest.raises(RuntimeError), cache_lock(tmp_path):
+        raise RuntimeError("boom")
+    with cache_lock(tmp_path, wait_seconds=0.1):
+        pass
+
+
+def test_cache_lock_held_by_other_process_until_it_dies(tmp_path: Path):
+    """Another process holding the lock blocks us; the OS frees it when that process is killed."""
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import sys, time; from pathlib import Path; "
+            "from cloudflare_executive_report.cache.lock import cache_lock; "
+            "cm = cache_lock(Path(sys.argv[1])); cm.__enter__(); "
+            "print('locked', flush=True); time.sleep(60)",
+            str(tmp_path),
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+        # Make the child import the same package copy as this test run
+        env={**os.environ, "PYTHONPATH": str(Path(lock_module.__file__).parents[2])},
+    )
+    try:
+        assert holder.stdout is not None
+        assert holder.stdout.readline().strip() == "locked"
+        with pytest.raises(CacheLockTimeout), cache_lock(tmp_path, wait_seconds=0.3):
+            pass
+    finally:
+        holder.kill()
+        holder.wait()
+    with cache_lock(tmp_path, wait_seconds=2.0):
+        assert int((tmp_path / ".lock").read_text().strip()) == os.getpid()

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 import time
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -16,83 +17,61 @@ class CacheLockTimeout(Exception):
     pass
 
 
-def _is_pid_alive(pid: int) -> bool:
-    """Return True if a process with the given PID exists."""
-    if pid <= 0:
-        return False
+def _try_lock(fd: int) -> bool:
+    """Take a non-blocking exclusive OS lock on *fd*; False when another process holds it."""
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        # Process exists but we lack permission to signal it.
-        return True
-    return True
+        if sys.platform == "win32":
+            import msvcrt
 
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
 
-def _read_lock_pid(lock_path: Path) -> int | None:
-    """Read the PID stored in the lock file, or None if unreadable."""
-    try:
-        content = lock_path.read_text(encoding="utf-8").strip()
-        return int(content)
-    except (OSError, ValueError):
-        return None
-
-
-def _try_steal_stale_lock(lock_path: Path) -> bool:
-    """Remove the lock file if the owning process is no longer alive.
-
-    Returns True if the lock was removed (caller should retry), False otherwise.
-    """
-    pid = _read_lock_pid(lock_path)
-    if pid is None:
-        log.warning(
-            "Lock file %s exists but has unreadable PID; cannot verify staleness", lock_path
-        )
-        return False
-    if _is_pid_alive(pid):
-        return False
-    log.warning("Removing stale lock file %s (PID %d is no longer running)", lock_path, pid)
-    try:
-        lock_path.unlink(missing_ok=True)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         return False
     return True
 
 
+def _unlock(fd: int) -> None:
+    with suppress(OSError):
+        if sys.platform == "win32":
+            import msvcrt
+
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_UN)
+
+
 @contextmanager
 def cache_lock(cache_root: Path, wait_seconds: float = 30.0) -> Generator[None, None, None]:
-    """Acquire an exclusive file-system lock on the cache directory.
+    """Acquire an exclusive lock on the cache directory.
 
-    Writes the current PID into the lock file so stale locks from crashed
-    processes can be detected and removed automatically.
+    The OS releases the lock when the holder exits or crashes, so a leftover
+    ``.lock`` file never blocks later runs. The holder's PID is written to the
+    file for troubleshooting only.
     """
     cache_root.mkdir(parents=True, exist_ok=True)
     lock_path = cache_root / ".lock"
     deadline = time.monotonic() + wait_seconds
-    fd: int | None = None
-    stale_checked = False
-    while True:
-        try:
-            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-            os.write(fd, str(os.getpid()).encode())
-            os.close(fd)
-            fd = None
-            break
-        except FileExistsError:
-            if not stale_checked:
-                stale_checked = True
-                if _try_steal_stale_lock(lock_path):
-                    continue
-            if time.monotonic() >= deadline:
-                raise CacheLockTimeout(
-                    f"Cache lock still held after {wait_seconds}s: {lock_path}"
-                ) from None
-            time.sleep(0.25)
+    fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o644)
     try:
-        yield
-    finally:
-        from contextlib import suppress
-
+        while not _try_lock(fd):
+            if time.monotonic() >= deadline:
+                raise CacheLockTimeout(f"Cache lock still held after {wait_seconds}s: {lock_path}")
+            time.sleep(0.25)
+        # The PID is only for troubleshooting, so never fail the run over writing it
         with suppress(OSError):
-            lock_path.unlink(missing_ok=True)
+            os.ftruncate(fd, 0)
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.write(fd, str(os.getpid()).encode())
+        try:
+            yield
+        finally:
+            # Keep the file: deleting a locked file lets a new run lock a different inode
+            _unlock(fd)
+    finally:
+        os.close(fd)
