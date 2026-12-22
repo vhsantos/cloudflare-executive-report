@@ -15,7 +15,7 @@ from cloudflare_executive_report.common.logging_config import TRACE
 log = logging.getLogger(__name__)
 
 # Module-level state: None = not yet checked, False = unavailable, module = available.
-_LITELLM_MODULE: types.ModuleType | None | bool = None
+_LITELLM_MODULE: types.ModuleType | bool | None = None
 _LITELLM_EXCEPTIONS: dict[str, type | None] = {}
 
 

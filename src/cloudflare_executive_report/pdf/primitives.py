@@ -244,7 +244,7 @@ def ranked_rows_from_dicts(
 
 
 def _inner_grid_width_pt(total_width_in: float, theme: Theme) -> float:
-    return max(0.0, total_width_in * inch - 2 * theme.outer_card_pad_pt)  # type: ignore[no-any-return]
+    return max(0.0, total_width_in * float(inch) - 2 * theme.outer_card_pad_pt)
 
 
 def _scale_ratios_to_pt(total_pt: float, ratios: tuple[float, ...]) -> list[float]:

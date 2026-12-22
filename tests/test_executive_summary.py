@@ -1,4 +1,9 @@
+from datetime import UTC, datetime, timedelta
+
 from cloudflare_executive_report.executive.summary import build_executive_summary
+
+# Relative to today so cert-expiry rules never turn these fixtures critical
+FAR_FUTURE_EXPIRY = (datetime.now(UTC) + timedelta(days=365)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def test_build_executive_summary_healthy_zone():
@@ -45,7 +50,7 @@ def test_build_executive_summary_healthy_zone():
         certificates={
             "total_certificate_packs": 1,
             "expiring_in_30_days": 0,
-            "soonest_expiry": "2026-12-01T00:00:00Z",
+            "soonest_expiry": FAR_FUTURE_EXPIRY,
         },
         warnings=[],
     )
@@ -143,7 +148,7 @@ def test_build_executive_summary_no_actions_when_no_action_rules_match():
         certificates={
             "total_certificate_packs": 1,
             "expiring_in_30_days": 0,
-            "soonest_expiry": "2026-12-01T00:00:00Z",
+            "soonest_expiry": FAR_FUTURE_EXPIRY,
         },
         email={
             "dns_dkim_configured": True,
@@ -211,7 +216,7 @@ def test_build_executive_summary_uses_adaptive_http_takeaway_when_available():
         certificates={
             "total_certificate_packs": 1,
             "expiring_in_30_days": 0,
-            "soonest_expiry": "2026-08-01T00:00:00Z",
+            "soonest_expiry": FAR_FUTURE_EXPIRY,
         },
         warnings=[],
     )
@@ -329,7 +334,7 @@ def test_verdict_dns_only_no_proxied_zero_http_stays_healthy_despite_one_pipelin
             "apex_unproxied_a_aaaa": 0,
         },
         audit={"total_events": 0},
-        certificates={"total_certificate_packs": 1, "soonest_expiry": "2027-01-01T00:00:00Z"},
+        certificates={"total_certificate_packs": 1, "soonest_expiry": FAR_FUTURE_EXPIRY},
         warnings=["DNS for zone dns.example on 2026-04-01 unavailable (cache miss)"],
     )
     assert out["verdict"] == "active"
@@ -415,7 +420,7 @@ def test_verdict_three_pipeline_warnings_no_warnings_present() -> None:
             "apex_unproxied_a_aaaa": 0,
         },
         audit={"total_events": 0},
-        certificates={"total_certificate_packs": 1, "soonest_expiry": "2027-01-01T00:00:00Z"},
+        certificates={"total_certificate_packs": 1, "soonest_expiry": FAR_FUTURE_EXPIRY},
         warnings=warns,
     )
     assert out["verdict"] == "active"

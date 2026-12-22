@@ -58,6 +58,7 @@ The class methods only delegate:
 def fetch(self, client, zone_id, day, *, zone_meta):
     return fetch_example_for_date(client, zone_id, day)
 
+
 def append_live_today(self, client, zone_id, zone_name, *, plan_legacy_id, zone_meta):
     # Return ([], [], False) if the stream does not support partial-day data.
     return [], [], False
@@ -79,6 +80,7 @@ Override `outside_retention` if the Cloudflare plan caps history. Return
 
 ```python
 from cloudflare_executive_report.common.retention import date_outside_http_retention
+
 
 def outside_retention(self, day: date, *, plan_legacy_id: str | None) -> bool:
     return date_outside_http_retention(day)
@@ -238,9 +240,7 @@ from cloudflare_executive_report.pdf.primitives import get_render_context, kpi_r
 from cloudflare_executive_report.pdf.theme import Theme
 
 
-def collect_example_appendix_notes(
-    example: dict[str, Any], *, profile: str
-) -> list[str]:
+def collect_example_appendix_notes(example: dict[str, Any], *, profile: str) -> list[str]:
     """Return appendix notes derived from example metrics."""
     if profile not in {"executive", "detailed"}:
         return []
@@ -265,7 +265,7 @@ def append_example_stream(
         story,
         styles,
         theme,
-        blocks=set(),         # pass layout.blocks when using a layout spec
+        blocks=set(),  # pass layout.blocks when using a layout spec
         stream_title="Example",
         zone_name=zone_name,
         period_start=period_start,
@@ -302,7 +302,11 @@ def load_example_for_range(
     top: int,
 ) -> ExampleLoadResult:
     scratch = _load_cached_stream_days(
-        cache_root, zone_id, zone_name, start, end,
+        cache_root,
+        zone_id,
+        zone_name,
+        start,
+        end,
         stream_id="example",
         stream_label="Example",
         metric_key="total_count",

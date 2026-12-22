@@ -6,6 +6,7 @@ actions for absent streams must not appear. Zone-health rules always run.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from typing import ClassVar
 
 from cloudflare_executive_report.executive.rules import (
@@ -18,6 +19,9 @@ from cloudflare_executive_report.executive.rules import (
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+# Relative to today so the cert_expire_30 rule fires regardless of when tests run
+SOON_EXPIRY = (datetime.now(UTC) + timedelta(days=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _zone(*, zone_health: dict | None = None, **streams: dict | None) -> dict:
@@ -208,7 +212,7 @@ class TestCertificateStreamGating:
                 certificates={
                     "total_certificate_packs": 1,
                     "expiring_in_30_days": 5,
-                    "soonest_expiry": "2026-05-15T00:00:00Z",
+                    "soonest_expiry": SOON_EXPIRY,
                 }
             ),
             previous_zone=None,

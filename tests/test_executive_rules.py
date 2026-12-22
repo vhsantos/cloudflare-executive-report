@@ -1,3 +1,5 @@
+from datetime import UTC, datetime, timedelta
+
 from cloudflare_executive_report.common.constants import (
     RELIABILITY_5XX_HEALTHY_MAX,
     RELIABILITY_5XX_WARNING_MAX,
@@ -15,6 +17,9 @@ from cloudflare_executive_report.executive.rules import (
     evaluate_comparison_gate,
     exec_msg,
 )
+
+# Relative to today so the cert_expire_30 rule fires regardless of when tests run
+SOON_EXPIRY = (datetime.now(UTC) + timedelta(days=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _report_with_zone(zone_id: str, *, start: str, end: str, include_streams: bool = True) -> dict:
@@ -273,7 +278,7 @@ def test_action_rules_migrated_from_summary_logic():
         "http_adaptive": {},
         "dns_records": {"apex_unproxied_a_aaaa": 1},
         "audit": {"total_events": 51},
-        "certificates": {"expiring_in_30_days": 5, "soonest_expiry": "2026-05-15T00:00:00Z"},
+        "certificates": {"expiring_in_30_days": 5, "soonest_expiry": SOON_EXPIRY},
     }
     out = build_executive_rule_output(
         current_zone=current_zone,
@@ -325,7 +330,7 @@ def test_all_action_phrase_keys_are_reachable_by_rules():
         "http_adaptive": {},
         "dns_records": {"apex_unproxied_a_aaaa": 1},
         "audit": {"total_events": 51},
-        "certificates": {"expiring_in_30_days": 5, "soonest_expiry": "2026-05-15T00:00:00Z"},
+        "certificates": {"expiring_in_30_days": 5, "soonest_expiry": SOON_EXPIRY},
     }
     full_zone = {
         "zone_name": "example.com",
@@ -342,7 +347,7 @@ def test_all_action_phrase_keys_are_reachable_by_rules():
         "http_adaptive": {},
         "dns_records": {"apex_unproxied_a_aaaa": 1},
         "audit": {"total_events": 51},
-        "certificates": {"expiring_in_30_days": 5, "soonest_expiry": "2026-05-15T00:00:00Z"},
+        "certificates": {"expiring_in_30_days": 5, "soonest_expiry": SOON_EXPIRY},
     }
     keys_flex = {
         m.phrase_key
