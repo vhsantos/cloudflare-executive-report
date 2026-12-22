@@ -673,7 +673,7 @@ def cmd_clean(
         None, "--history-dir", help="Override JSON/history output root directory for this run."
     ),
 ) -> None:
-    """Prune or wipe the DNS cache directory."""
+    """Prune or wipe the cache and/or history directories."""
     verbose = ctx.obj.get("verbose", 0)
     quiet = ctx.obj.get("quiet", False)
     log_file = ctx.obj.get("log_file")

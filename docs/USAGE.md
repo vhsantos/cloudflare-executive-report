@@ -193,7 +193,7 @@ variables are never written to the config file.
 - `subject` (`str`) - supports placeholders like `{date}`.
 - `body` (`str`) - supports placeholders like `{period}` and `{zone_count}`.
 
-Important: `smtp_ssl` and `smtp_starttls` cannot both be `true`.
+Important: `smtp_ssl` and `smtp_starttls` cannot both be `true`. When `smtp_user` is set, one of them must be `true` (the password is never sent unencrypted), except for a loopback host such as `localhost`.
 
 ### `portfolio`
 
