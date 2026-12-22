@@ -171,7 +171,7 @@ def main_callback(
     quiet: bool = typer.Option(False, "--quiet", "-q", help="Only show errors."),
     log_file: Path | None = typer.Option(None, "--log-file", help="Write all logs to file."),
 ) -> None:
-    """Incremental by default; use --last N or --start/--end for fixed windows."""
+    """Without period flags, uses config default_period (last_month by default)."""
     global _cli_verbose, _cli_quiet, _cli_log_file
     ctx.ensure_object(dict)
     ctx.obj["verbose"] = verbose
@@ -302,8 +302,8 @@ def cmd_report(
 ) -> None:
     """Sync cache (unless --cache-only) then build a PDF.
 
-    Same date modes as ``cf-report sync``: default is incremental (span from cache
-    indices for selected --types); or use --last N or --start/--end. Omit ``--zone``
+    Same date modes as ``cf-report sync``: default is config default_period (last_month by default);
+    or use --last N or --start/--end. Omit ``--zone``
     to include all configured zones.
     """
     verbose = ctx.obj.get("verbose", 0)
@@ -601,7 +601,7 @@ def cmd_sync(
         help="Comma-separated stream ids to exclude from active streams.",
     ),
 ) -> None:
-    """Incremental sync by default; use --last N or --start/--end for explicit windows."""
+    """Sync config default_period (last_month by default), or --last N / --start/--end."""
     verbose = ctx.obj.get("verbose", 0)
     quiet = ctx.obj.get("quiet", False)
     log_file = ctx.obj.get("log_file")
@@ -721,7 +721,7 @@ def cmd_validate(
     """Check that the configured API token has all required Cloudflare permissions.
 
     Runs one lightweight API call per permission and prints a status table.
-    Exits with a non-zero code when any permission is MISSING.
+    Exits with a non-zero code when any permission is MISSING or none could be verified.
     """
     verbose = ctx.obj.get("verbose", 0)
     quiet = ctx.obj.get("quiet", False)
@@ -822,7 +822,20 @@ def cmd_validate(
         )
         raise typer.Exit(exits.AUTH_FAILED)
 
-    typer.echo("All required permissions are available.")
+    # Permissions an enabled stream needs whose probe did not return OK (skipped, error, 429...)
+    unverified = [r.permission for r in results if r.used_by and r.status != STATUS_OK]
+    if ok_count == 0:
+        typer.echo(
+            "Error: no permission could be verified (see the table above).",
+            err=True,
+        )
+        raise typer.Exit(exits.GENERAL_ERROR)
+    if unverified:
+        typer.echo("Could not verify these permissions:", err=True)
+        for perm in unverified:
+            typer.echo(f"  - {perm}", err=True)
+    else:
+        typer.echo("All required permissions are available.")
 
     if results.write_access_detected:
         msg_width = 80

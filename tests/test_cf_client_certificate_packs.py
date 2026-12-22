@@ -90,3 +90,52 @@ def test_list_zone_certificate_packs_maps_auth_exception_to_cloudflare_auth_erro
 
     with pytest.raises(CloudflareAuthError):
         client.list_zone_certificate_packs("zone-1")
+
+
+def _item(data: dict) -> MagicMock:
+    item = MagicMock()
+    item.model_dump.return_value = data
+    return item
+
+
+def test_list_zone_certificate_packs_fetched_once_per_client() -> None:
+    """Repeated calls in one run reuse the first answer and return independent copies."""
+    client = _make_client()
+    mock_list = MagicMock(return_value=iter([_item({"id": "p1", "certificates": []})]))
+    client._sdk.ssl.certificate_packs.list = mock_list
+
+    first = client.list_zone_certificate_packs("zone-1")
+    first[0]["id"] = "mutated"
+    second = client.list_zone_certificate_packs("zone-1")
+
+    mock_list.assert_called_once()
+    assert second == [{"id": "p1", "certificates": []}]
+
+
+def test_list_zone_certificate_packs_cache_is_per_zone_and_skips_errors() -> None:
+    from cloudflare import AuthenticationError
+
+    client = _make_client()
+    resp = MagicMock(headers={}, status_code=403, text="forbidden")
+    err = AuthenticationError(message="denied", response=resp, body={})
+    client._sdk.ssl.certificate_packs.list = MagicMock(
+        side_effect=[err, iter([_item({"id": "a"})]), iter([_item({"id": "b"})])]
+    )
+
+    with pytest.raises(CloudflareAuthError):
+        client.list_zone_certificate_packs("zone-a")
+    assert client.list_zone_certificate_packs("zone-a") == [{"id": "a"}]
+    assert client.list_zone_certificate_packs("zone-b") == [{"id": "b"}]
+    assert client._sdk.ssl.certificate_packs.list.call_count == 3
+
+
+def test_list_dns_records_fetched_once_per_client_and_type() -> None:
+    client = _make_client()
+    client._sdk.dns.records.list = MagicMock(
+        side_effect=[iter([_item({"type": "A"})]), iter([_item({"type": "MX"})])]
+    )
+
+    assert client.list_dns_records("zone-1") == [{"type": "A"}]
+    assert client.list_dns_records("zone-1") == [{"type": "A"}]
+    assert client.list_dns_records("zone-1", record_type="MX") == [{"type": "MX"}]
+    assert client._sdk.dns.records.list.call_count == 2
