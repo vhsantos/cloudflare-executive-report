@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import smtplib
 import ssl
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +26,11 @@ from cloudflare_executive_report.sync.options import SyncOptions
 from cloudflare_executive_report.sync.orchestrator import run_sync
 
 log = logging.getLogger(__name__)
+
+_RATE_LIMITED_PDF_MSG = (
+    "Warning: Cloudflare rate-limited some days; the PDF was written without them. "
+    "Run `cf-report sync` later to fill them, then re-run the report."
+)
 
 _CACHE_ONLY_SNAPSHOT_MSG = (
     "Error: No matching report snapshot for this request. "
@@ -134,6 +139,7 @@ def run_report_pdf_command(
         *,
         allow_live_health: bool,
         span: tuple[str, str],
+        email: bool = send_email,
     ) -> ReportPdfOutcome:
         ps, pe = span
         try:
@@ -176,7 +182,7 @@ def run_report_pdf_command(
             period_start=ps,
             period_end=pe,
             zone_keys=zone_keys,
-            send_email=send_email,
+            send_email=email,
             ai_summary=ai_summary,
         )
 
@@ -230,7 +236,9 @@ def run_report_pdf_command(
         output_path=None,
         write_stdout=False,
     )
-    if code != exits.SUCCESS:
+    # Rate-limited days stay as errors in the cache; still build the PDF from what we have
+    rate_limited = code == exits.RATE_LIMIT_EXCEEDED
+    if code != exits.SUCCESS and not rate_limited:
         return ReportPdfOutcome(exit_code=code)
     try:
         period_start, period_end = pdf_report_period_for_options(
@@ -244,4 +252,14 @@ def run_report_pdf_command(
     # moments), which would make find_and_extract_reusable_snapshot return None
     # and force a second live zone-health fetch inside the PDF orchestrator.
     snapshot = load_report_json(cfg.report_current_path())
-    return write_pdf(snapshot, allow_live_health=True, span=(period_start, period_end))
+    # Don't email an incomplete report to recipients without someone looking at it first
+    outcome = write_pdf(
+        snapshot,
+        allow_live_health=True,
+        span=(period_start, period_end),
+        email=send_email and not rate_limited,
+    )
+    if rate_limited and outcome.exit_code == exits.SUCCESS:
+        msg = _RATE_LIMITED_PDF_MSG + (" Email was not sent." if send_email else "")
+        return replace(outcome, exit_code=exits.RATE_LIMIT_EXCEEDED, stderr=msg)
+    return outcome

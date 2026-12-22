@@ -196,3 +196,74 @@ def test_run_report_pdf_command_cache_only_no_snapshot(
 
     assert res.exit_code == exits.INVALID_PARAMS
     assert "No matching report snapshot" in res.stderr
+
+
+@pytest.mark.parametrize("send_email", [False, True])
+@patch("cloudflare_executive_report.report.command_flow.pdf_report_period_for_options")
+@patch("cloudflare_executive_report.report.command_flow.run_sync")
+@patch("cloudflare_executive_report.report.command_flow._finalize_pdf_and_optional_email")
+@patch("cloudflare_executive_report.pdf.orchestrate.write_report_pdf")
+def test_run_report_pdf_command_rate_limited_still_writes_pdf(
+    mock_write_pdf: MagicMock,
+    mock_finalize: MagicMock,
+    mock_sync: MagicMock,
+    mock_period: MagicMock,
+    send_email: bool,
+    mock_cfg: AppConfig,
+) -> None:
+    mock_period.return_value = ("2026-04-01", "2026-04-01")
+    mock_sync.return_value = exits.RATE_LIMIT_EXCEEDED
+    mock_finalize.return_value = ReportPdfOutcome(exit_code=exits.SUCCESS)
+
+    res = run_report_pdf_command(
+        cfg=mock_cfg,
+        sync_opts=SyncOptions(mode=SyncMode.last_n, last_n=1),
+        output=Path("out.pdf"),
+        zone_effective=None,
+        zone_keys=["z1"],
+        scoped_zone_ids=["z1"],
+        pdf_streams=("http",),
+        top=5,
+        type_set=frozenset(["http"]),
+        include_today=False,
+        cache_only=False,
+        refresh_health=False,
+        send_email=send_email,
+    )
+
+    assert mock_write_pdf.called
+    assert mock_finalize.call_args.kwargs["send_email"] is False
+    assert res.exit_code == exits.RATE_LIMIT_EXCEEDED
+    assert res.stderr is not None and "rate-limited" in res.stderr
+    assert ("Email was not sent" in res.stderr) is send_email
+
+
+@patch("cloudflare_executive_report.report.command_flow.pdf_report_period_for_options")
+@patch("cloudflare_executive_report.report.command_flow.run_sync")
+@patch("cloudflare_executive_report.pdf.orchestrate.write_report_pdf")
+def test_run_report_pdf_command_other_sync_errors_still_abort(
+    mock_write_pdf: MagicMock,
+    mock_sync: MagicMock,
+    mock_period: MagicMock,
+    mock_cfg: AppConfig,
+) -> None:
+    mock_period.return_value = ("2026-04-01", "2026-04-01")
+    mock_sync.return_value = exits.AUTH_FAILED
+
+    res = run_report_pdf_command(
+        cfg=mock_cfg,
+        sync_opts=SyncOptions(mode=SyncMode.last_n, last_n=1),
+        output=Path("out.pdf"),
+        zone_effective=None,
+        zone_keys=["z1"],
+        scoped_zone_ids=["z1"],
+        pdf_streams=("http",),
+        top=5,
+        type_set=frozenset(["http"]),
+        include_today=False,
+        cache_only=False,
+        refresh_health=False,
+    )
+
+    assert res.exit_code == exits.AUTH_FAILED
+    assert not mock_write_pdf.called
