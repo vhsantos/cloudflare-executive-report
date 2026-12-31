@@ -105,8 +105,8 @@ def _is_pid_alive_windows(pid: int) -> bool:
         still_active = 259
         handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
         if not handle:
-            # Access denied means the process exists but belongs to someone else
-            return bool(ctypes.get_last_error() == 5)
+            # Only "invalid parameter" means no such process; any other failure counts as alive
+            return bool(ctypes.get_last_error() != 87)
         try:
             code = ctypes.c_ulong()
             if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):

@@ -437,7 +437,8 @@ def _reindex_after_prune(cache_root: Path, zone_dir: Path, cutoff: date) -> None
         latest = bounds.latest if bounds.latest and bounds.latest >= remaining[0] else remaining[-1]
         streams[sid] = IndexStream(earliest=remaining[0], latest=latest)
     if streams != idx.streams:
-        save_zone_index(cache_root, replace(idx, streams=streams))
+        # Save under the directory we validated, not whatever ID the JSON claims
+        save_zone_index(cache_root, replace(idx, zone_id=zone_id, streams=streams))
 
 
 def _is_ymd(name: str) -> bool:

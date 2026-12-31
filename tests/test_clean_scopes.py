@@ -129,3 +129,31 @@ def test_run_clean_cache_all_keeps_lock_gate(tmp_path: Path):
     assert not (root / "abc123").exists()
     # The gate is held during the wipe, so deleting it would let another run in
     assert (root / ".lock.flock").exists()
+
+
+def test_run_clean_reindex_saves_under_directory_id(tmp_path: Path):
+    import json
+    from datetime import timedelta
+
+    from cloudflare_executive_report.common.dates import format_ymd, utc_today
+    from cloudflare_executive_report.fetchers.registry import day_cache_path
+
+    cfg = _cfg(tmp_path)
+    root = cfg.cache_path()
+    zid = "abc123"
+    old = format_ymd(utc_today() - timedelta(days=20))
+    new = format_ymd(utc_today() - timedelta(days=2))
+    for ds in (old, new):
+        p = day_cache_path(root, zid, ds, "dns")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("{}")
+    (root / zid / "_index.json").write_text(
+        json.dumps(
+            {"zone_id": "other999", "zone_name": "x", "dns": {"earliest": old, "latest": new}}
+        )
+    )
+
+    run_clean(cfg, older_than=10, scope_cache=True, scope_history=False, quiet=True)
+
+    assert json.loads((root / zid / "_index.json").read_text())["dns"]["earliest"] == new
+    assert not (root / "other999").exists()
