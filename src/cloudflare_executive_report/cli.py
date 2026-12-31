@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import getpass
+import importlib.util
 import sys
 from pathlib import Path
 
@@ -705,6 +706,30 @@ def cmd_clean(
     raise typer.Exit(code)
 
 
+def _config_warnings(cfg: AppConfig) -> list[str]:
+    """Config problems that would only show up later, during a (scheduled) report run."""
+    warnings: list[str] = []
+    if cfg.email.enabled:
+        from cloudflare_executive_report.email.smtp import validate_email_config_for_send
+
+        try:
+            validate_email_config_for_send(cfg.email)
+        except ValueError as exc:
+            warnings.append(f"email.enabled is true but --email would fail: {exc}")
+    if cfg.ai_summary.enabled:
+        if importlib.util.find_spec("litellm") is None:
+            warnings.append(
+                "ai_summary.enabled is true but litellm is not installed: "
+                "pip install 'cloudflare-executive-report[ai]'"
+            )
+        if not cfg.ai_summary.api_key:
+            warnings.append(
+                "ai_summary.enabled is true but no API key is set "
+                "(ai_summary.api_key, OPENROUTER_API_KEY or OPENAI_API_KEY)"
+            )
+    return warnings
+
+
 @app.command("validate")
 def cmd_validate(
     ctx: typer.Context,
@@ -758,6 +783,9 @@ def cmd_validate(
             "Warning: no zones configured - zone-scoped permissions will be skipped.",
             err=True,
         )
+    # Warn only: these don't affect the token, but would break --email or the AI summary later
+    for warning in _config_warnings(cfg):
+        typer.echo(f"Warning: {warning}", err=True)
 
     typer.echo(f"Validating token permissions ({len(ALL_PERMISSIONS)} checks)...")
     if test_zone_id:

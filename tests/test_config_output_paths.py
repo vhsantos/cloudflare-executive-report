@@ -269,3 +269,29 @@ def test_save_zones_keeps_existing_file_mode(tmp_path) -> None:
     p.chmod(0o640)
     save_zones([], p)
     assert p.stat().st_mode & 0o777 == 0o640
+
+
+def test_ai_template_keeps_models_and_limits_out_of_config() -> None:
+    ai = AppConfig().to_yaml_dict()["ai_summary"]
+    assert ai == {"enabled": False}
+
+
+def test_ai_custom_model_round_trips_without_fallbacks() -> None:
+    cfg = AppConfig.from_yaml_dict({"zones": [], "ai_summary": {"model": "openai/gpt-x"}})
+    assert cfg.ai_summary.model == "openai/gpt-x"
+    assert cfg.ai_summary.fallback_models == []
+    back = AppConfig.from_yaml_dict(cfg.to_yaml_dict())
+    assert back.ai_summary.model == "openai/gpt-x"
+
+
+def test_ai_legacy_init_config_keeps_builtin_fallbacks() -> None:
+    legacy = {
+        "enabled": True,
+        "model": "openrouter/meta-llama/llama-3.2-3b-instruct:free",
+        "max_tokens": 1500,
+        "fallback_models": ["openrouter/google/gemma-2-9b-it:free"],
+    }
+    cfg = AppConfig.from_yaml_dict({"zones": [], "ai_summary": legacy})
+    assert cfg.ai_summary.model == legacy["model"]
+    assert cfg.ai_summary.fallback_models == AppConfig().ai_summary.fallback_models
+    assert cfg.ai_summary.fallback_models[-1] == "openrouter/openrouter/free"

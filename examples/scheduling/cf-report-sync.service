@@ -10,4 +10,4 @@ Type=oneshot
 # Optional: CF_REPORT_API_TOKEN and SMTP secrets kept outside config.yaml
 EnvironmentFile=-%h/.cf-report/env
 # Change the path if `command -v cf-report` shows another location
-ExecStart=/bin/sh -c 'exec "$HOME/.local/bin/cf-report" -q sync --last 3'
+ExecStart=/bin/sh -c 'exec "$HOME/.local/bin/cf-report" sync --last 3'

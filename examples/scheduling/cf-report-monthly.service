@@ -9,4 +9,4 @@ After=network-online.target
 Type=oneshot
 EnvironmentFile=-%h/.cf-report/env
 ExecStartPre=/usr/bin/mkdir -p %h/reports
-ExecStart=/bin/sh -c 'exec "$HOME/.local/bin/cf-report" -q report -o "$HOME/reports/monthly-$(date -u +%%F).pdf" --last-month --email'
+ExecStart=/bin/sh -c 'exec "$HOME/.local/bin/cf-report" report -o "$HOME/reports/monthly-$(date -u +%%F).pdf" --last-month --email'
