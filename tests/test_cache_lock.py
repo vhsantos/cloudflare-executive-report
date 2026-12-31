@@ -180,3 +180,17 @@ def test_cache_lock_takes_over_own_leftover_pid_file(tmp_path: Path):
     with cache_lock(tmp_path, wait_seconds=0.3):
         pass
     assert not (tmp_path / ".lock").exists()
+
+
+def test_cache_lock_identity_check_error_releases_gate(tmp_path: Path, monkeypatch):
+    """An error while checking the gate must not leave it locked for later attempts."""
+
+    def broken(fd, path):
+        raise OSError(errno.EIO, "I/O error")
+
+    monkeypatch.setattr(lock_module, "_gate_is_current", broken)
+    with pytest.raises(OSError, match="I/O error"), cache_lock(tmp_path, wait_seconds=1):
+        pass
+    monkeypatch.undo()
+    with cache_lock(tmp_path, wait_seconds=0.5):
+        pass

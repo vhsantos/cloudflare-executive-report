@@ -179,15 +179,15 @@ def cache_lock(cache_root: Path, wait_seconds: float = 30.0) -> Generator[None, 
     while True:
         gate_fd = _open_gate(gate_path)
         try:
-            locked = _try_lock(gate_fd)
-        except OSError:
+            # An older version's clean may have deleted the gate; then lock the new one
+            if _try_lock(gate_fd):
+                if _gate_is_current(gate_fd, gate_path):
+                    break
+                _unlock(gate_fd)
+        except BaseException:
+            _unlock(gate_fd)
             os.close(gate_fd)
             raise
-        if locked:
-            # An older version's clean may have deleted the gate; then lock the new one
-            if _gate_is_current(gate_fd, gate_path):
-                break
-            _unlock(gate_fd)
         os.close(gate_fd)
         if time.monotonic() >= deadline:
             raise CacheLockTimeout(f"Cache lock still held after {wait_seconds}s: {lock_path}")
