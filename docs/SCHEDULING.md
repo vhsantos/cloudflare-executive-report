@@ -28,7 +28,9 @@ next run. Days already cached are skipped, so it costs only a few API calls.
    command -v cf-report      # e.g. /home/you/.local/bin/cf-report
    ```
 
-3. If you use `--email`, test it once by hand:
+3. Run `cf-report validate`. Besides the token, it warns when `--email` or the AI summary would
+   fail (missing sender, litellm not installed, no AI key).
+4. If you use `--email`, test it once by hand:
    `cf-report report -o test.pdf --last 7 --email`.
 
 Good to know:
@@ -105,10 +107,13 @@ For reference, this is the weekly service:
 Type=oneshot
 EnvironmentFile=-%h/.cf-report/env
 ExecStartPre=/usr/bin/mkdir -p %h/reports
-ExecStart=/bin/sh -c 'exec "$HOME/.local/bin/cf-report" -q report -o "$HOME/reports/weekly-$(date -u +%%F).pdf" --last-week --email'
+ExecStart=/bin/sh -c 'exec "$HOME/.local/bin/cf-report" report -o "$HOME/reports/weekly-$(date -u +%%F).pdf" --last-week --email'
 ```
 
 `%h` is your home directory and `%%` a literal `%`.
+
+Runs log at the `log_level` from your config, so warnings (a failed AI model, missing days) show in
+the journal. Set `log_level: warning` in `config.yaml` for shorter logs.
 
 Useful commands:
 
@@ -124,8 +129,8 @@ Download [`crontab.example`](https://raw.githubusercontent.com/vhsantos/cloudfla
 your path from `command -v cf-report`, then paste the lines you want into `crontab -e`:
 
 ```cron
-15 1 * * * /home/you/.local/bin/cf-report -q sync --last 3 >> "$HOME/.cf-report/cron.log" 2>&1
-0 6 * * 1  /home/you/.local/bin/cf-report -q report -o "$HOME/reports/weekly-$(date -u +\%F).pdf" --last-week --email >> "$HOME/.cf-report/cron.log" 2>&1
+15 1 * * * /home/you/.local/bin/cf-report sync --last 3 >> "$HOME/.cf-report/cron.log" 2>&1
+0 6 * * 1  /home/you/.local/bin/cf-report report -o "$HOME/reports/weekly-$(date -u +\%F).pdf" --last-week --email >> "$HOME/.cf-report/cron.log" 2>&1
 ```
 
 - Create the output folder once: `mkdir -p ~/reports`.

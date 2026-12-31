@@ -106,7 +106,7 @@ def call_llm(
 
     Args:
         messages: Chat messages in OpenAI format.
-        model: litellm model string (e.g. ``openrouter/google/gemma-2-9b-it:free``).
+        model: litellm model string (e.g. ``openrouter/google/gemma-4-31b-it:free``).
         max_tokens: Maximum tokens in the completion.
         temperature: Sampling temperature.
         timeout: Request timeout in seconds.

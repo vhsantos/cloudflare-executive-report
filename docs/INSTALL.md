@@ -123,14 +123,16 @@ rm -rf ~/.cf-report                             # also remove config, cache and 
 
 ## Troubleshooting
 
-| Message                               | Fix                                                              |
-| ------------------------------------- | ---------------------------------------------------------------- |
-| `cf-report: command not found`        | Run `pipx ensurepath` and open a new terminal                    |
-| `No zones configured`                 | Step 5: `cf-report zones add --all`                              |
-| `Config already exists`               | `init` never overwrites; edit `~/.cf-report/config.yaml` instead |
-| `Authentication failed` / exit code 3 | Wrong or expired token, or missing permission: re-run step 6     |
-| `Error: --output / -o is required.`   | `report` needs `-o file.pdf`                                     |
-| Exit code 4 / "rate-limited"          | Cloudflare throttled some days; run again later to fill them     |
-| Exit code 5 / "Cache lock still held" | Another `cf-report` is running on the same cache                 |
+| Message                                          | Fix                                                              |
+| ------------------------------------------------ | ---------------------------------------------------------------- |
+| `cf-report: command not found`                   | Run `pipx ensurepath` and open a new terminal                    |
+| `No zones configured`                            | Step 5: `cf-report zones add --all`                              |
+| `Config already exists`                          | `init` never overwrites; edit `~/.cf-report/config.yaml` instead |
+| `Authentication failed` / exit code 3            | Wrong or expired token, or missing permission: re-run step 6     |
+| `Error: --output / -o is required.`              | `report` needs `-o file.pdf`                                     |
+| Exit code 4 / "rate-limited"                     | Cloudflare throttled some days; run again later to fill them     |
+| Exit code 5 / "Cache lock still held"            | Another `cf-report` is running on the same cache                 |
+| `email.smtp_from or email.smtp_user is required` | Set `email.smtp_from` (the sender address) in the config         |
+| `litellm not installed - AI summary unavailable` | Reinstall with the `[ai]` extra (see step 2)                     |
 
 Add `-v` (or `-vv`) before the command for more detail, e.g. `cf-report -v report -o r.pdf --last 7`.

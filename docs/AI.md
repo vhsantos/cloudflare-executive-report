@@ -86,22 +86,28 @@ AI summaries are **disabled by default**. Enable them in your `~/.cf-report/conf
 ```yaml
 ai_summary:
   enabled: true # Turn it on
-  model: "openrouter/meta-llama/llama-3.2-3b-instruct:free" # Optional: override default
+  api_key: "sk-or-..." # Or export OPENROUTER_API_KEY
 ```
 
-That's it. Keep it simple.
+That's it. Keep it simple. Setting `model:` replaces the default **and** all fallbacks, so only do
+it to use one specific (for example paid) model.
 
 ### 🔧 System defaults (hardcoded, not in user config)
 
-| Setting             | Default value                                                                                                                                                                   | Why                                     |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| **Primary model**   | `openrouter/meta-llama/llama-3.2-3b-instruct:free`                                                                                                                              | Fast, non‑reasoning, good for summaries |
-| **Fallback models** | `openrouter/google/gemma-2-9b-it:free`<br>`openrouter/microsoft/phi-3.5-mini-128k-instruct:free`<br>`openrouter/qwen/qwen-2.5-7b-instruct:free`<br>`openrouter/openrouter/free` | Automatic retry if rate‑limited         |
-| **Max tokens**      | 1500                                                                                                                                                                            | Enough for 250‑word summary             |
-| **Temperature**     | 0.3                                                                                                                                                                             | Consistent, non‑creative output         |
-| **Timeout**         | 30 seconds                                                                                                                                                                      | Fail fast, move to fallback             |
+| Setting             | Default value                                                                                                                 | Why                                     |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| **Primary model**   | `openrouter/google/gemma-4-31b-it:free`                                                                                       | Good quality summaries on the free tier |
+| **Fallback models** | `openrouter/google/gemma-4-26b-a4b-it:free`<br>`openrouter/nvidia/nemotron-3.5-lightning:free`<br>`openrouter/openrouter/free` | Automatic retry if a model fails        |
+| **Max tokens**      | 1500                                                                                                                          | Enough for 250‑word summary             |
+| **Temperature**     | 0.3                                                                                                                           | Consistent, non‑creative output         |
+| **Timeout**         | 30 seconds                                                                                                                    | Fail fast, move to fallback             |
 
-> **Note**: Fallback models and token limits are **not** user‑configurable. They're baked into the code to keep your config clean.
+> **Note**: Fallback models and token limits are **not** user‑configurable. They're baked into the code to keep your config clean,
+> and so a new release can replace free models that OpenRouter retires. `openrouter/free` is always last: it routes to whatever
+> free model is currently available ([list](https://openrouter.ai/models?q=free)).
+>
+> Configs created by `init` before v1.1.5 contain `model`, `fallback_models` and limit keys. They're ignored except `model`,
+> which is tried first; the built-in fallbacks still apply. You can delete those keys.
 
 ---
 
@@ -141,7 +147,7 @@ ai_summary:
 cf-report -v report --start 2026-04-27 --end 2026-04-28 -o report.pdf --ai-summary
 
 # Expected output when successful
-INFO AI summary generated successfully using model: openrouter/meta-llama/llama-3.2-3b-instruct:free
+INFO AI summary generated successfully using model: openrouter/google/gemma-4-31b-it:free
 
 ================================================================================
                          AI-Generated Executive Summary
@@ -258,8 +264,8 @@ pip list | grep litellm
 ```bash
 # Expected output when rate‑limited
 WARNING Model openrouter/google/gemma-4-31b-it:free failed because "rate limited", trying next fallback
-WARNING Model openrouter/meta-llama/llama-3.3-70b-instruct:free failed because "rate limited", trying next fallback
-INFO AI summary generated successfully using model: openrouter/nvidia/nemotron-3-super-120b-a12b:free
+WARNING Model openrouter/google/gemma-4-26b-a4b-it:free failed because "rate limited", trying next fallback
+INFO AI summary generated successfully using model: openrouter/nvidia/nemotron-3.5-lightning:free
 ```
 
 ### Installation issues

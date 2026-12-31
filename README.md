@@ -173,9 +173,9 @@ email:
   recipients:
     - "security@example.com"
 
-ai-summary:
+ai_summary:
   enabled: true
-  model: "openrouter/google/gemma-2-9b-it:free"
+  api_key: "sk-or-..." # or export OPENROUTER_API_KEY
 ```
 
 ---

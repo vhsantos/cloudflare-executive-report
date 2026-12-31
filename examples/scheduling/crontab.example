@@ -7,13 +7,13 @@
 #     set -a; . "$HOME/.cf-report/env"; set +a;
 
 # Daily cache sync (required for monthly reports)
-15 1 * * * /home/you/.local/bin/cf-report -q sync --last 3 >> "$HOME/.cf-report/cron.log" 2>&1
+15 1 * * * /home/you/.local/bin/cf-report sync --last 3 >> "$HOME/.cf-report/cron.log" 2>&1
 
 # Weekly report, previous Monday-Sunday, every Monday
-0 6 * * 1  /home/you/.local/bin/cf-report -q report -o "$HOME/reports/weekly-$(date -u +\%F).pdf" --last-week --email >> "$HOME/.cf-report/cron.log" 2>&1
+0 6 * * 1  /home/you/.local/bin/cf-report report -o "$HOME/reports/weekly-$(date -u +\%F).pdf" --last-week --email >> "$HOME/.cf-report/cron.log" 2>&1
 
 # Monthly report, previous calendar month, on the 1st
-30 6 1 * * /home/you/.local/bin/cf-report -q report -o "$HOME/reports/monthly-$(date -u +\%F).pdf" --last-month --email >> "$HOME/.cf-report/cron.log" 2>&1
+30 6 1 * * /home/you/.local/bin/cf-report report -o "$HOME/reports/monthly-$(date -u +\%F).pdf" --last-month --email >> "$HOME/.cf-report/cron.log" 2>&1
 
 # Optional: prune cached days older than 400 days, monthly
-0 5 2 * *  /home/you/.local/bin/cf-report -q clean --cache --older-than 400 >> "$HOME/.cf-report/cron.log" 2>&1
+0 5 2 * *  /home/you/.local/bin/cf-report clean --cache --older-than 400 >> "$HOME/.cf-report/cron.log" 2>&1

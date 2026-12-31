@@ -164,16 +164,16 @@ class AiSummaryConfig:
     """
 
     enabled: bool = False
-    model: str = "openrouter/google/gemma-4-31b-it:free"  # Specific non-reasoning model
+    model: str = "openrouter/google/gemma-4-31b-it:free"
     api_key: str = ""
-    max_tokens: int = 1500  # Increased from 300
+    max_tokens: int = 1500
     temperature: float = 0.3
     timeout_seconds: int = 30
+    # Free models come and go; openrouter/free routes to whatever free model is live.
     fallback_models: list[str] = field(
         default_factory=lambda: [
-            "openrouter/meta-llama/llama-3.3-70b-instruct:free",
-            "openrouter/nvidia/nemotron-3-super-120b-a12b:free",
-            "openrouter/openai/gpt-oss-120b:free",
+            "openrouter/google/gemma-4-26b-a4b-it:free",
+            "openrouter/nvidia/nemotron-3.5-lightning:free",
             "openrouter/openrouter/free",  # Keep as last resort
         ]
     )
@@ -269,16 +269,15 @@ class AppConfig:
                 "classification": self.cover.classification,
                 "date_format": self.cover.date_format,
             },
+            # Models and limits stay in code so new releases can replace retired free models.
+            # api_key is omitted: it comes from env vars or an explicit config entry only.
             "ai_summary": {
                 "enabled": self.ai_summary.enabled,
-                "model": self.ai_summary.model,
-                "max_tokens": self.ai_summary.max_tokens,
-                "temperature": self.ai_summary.temperature,
-                "timeout_seconds": self.ai_summary.timeout_seconds,
-                "fallback_models": list(self.ai_summary.fallback_models),
-                # api_key is intentionally omitted from serialisation —
-                # it must only come from env vars or explicit config entry,
-                # never be round-tripped back to a template.
+                **(
+                    {"model": self.ai_summary.model}
+                    if self.ai_summary.model != AiSummaryConfig.model
+                    else {}
+                ),
             },
         }
 
@@ -423,10 +422,13 @@ class AppConfig:
         user_model = ai_summary_raw.get("model")
         if user_model and str(user_model).strip():
             ai_summary_cfg.model = str(user_model).strip()
-            ai_summary_cfg.fallback_models = []
-            logging.debug(
-                "User specified model '%s', clearing fallback models", ai_summary_cfg.model
-            )
+            # Older init templates wrote model next to fallback_models; keep the built-in
+            # fallbacks for those, since that model may no longer be free.
+            if "fallback_models" not in ai_summary_raw:
+                ai_summary_cfg.fallback_models = []
+                logging.debug(
+                    "User specified model '%s', clearing fallback models", ai_summary_cfg.model
+                )
 
         raw_types = data.get("types")
         if raw_types is None:
