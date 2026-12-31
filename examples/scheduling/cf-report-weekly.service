@@ -1,0 +1,13 @@
+# Weekly report for the previous Monday-Sunday (UTC), sent by email.
+# Remove --email if you only want the PDF in ~/reports.
+[Unit]
+Description=Cloudflare executive report (weekly)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-%h/.cf-report/env
+ExecStartPre=/usr/bin/mkdir -p %h/reports
+# %% is a literal % in unit files
+ExecStart=/bin/sh -c 'exec "$HOME/.local/bin/cf-report" -q report -o "$HOME/reports/weekly-$(date -u +%%F).pdf" --last-week --email'

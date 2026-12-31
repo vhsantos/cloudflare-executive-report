@@ -51,16 +51,22 @@ Try the sample reports (generated from synthetic data):
 
 ---
 
-## 🚀 Quick start (30 seconds)
+## 🚀 Quick start
+
+You need Python 3.11+ and a read-only Cloudflare API token ([how to create it](docs/INSTALL.md#3-create-a-read-only-cloudflare-api-token)).
 
 ```bash
-pip install cloudflare-executive-report
-cf-report init
-cf-report sync --last 30
-cf-report report -o security-report.pdf
+pipx install cloudflare-executive-report   # or: pip install cloudflare-executive-report
+cf-report init                             # paste your API token
+cf-report zones add --all                  # add the zones the token can see
+cf-report validate                         # check the token permissions
+cf-report report -o report.pdf --last 7    # fetch data and write the PDF
 ```
 
 That's it. You just generated your first executive report.
+
+- Step-by-step guide and troubleshooting: **[Installation guide](docs/INSTALL.md)**
+- Weekly/monthly reports with cron or systemd: **[Scheduling guide](docs/SCHEDULING.md)**
 
 ---
 
@@ -205,6 +211,8 @@ cf-report report -o report.pdf --email --ai-summary
 
 | Guide                                                         | What it covers                  |
 | ------------------------------------------------------------- | ------------------------------- |
+| [Installation guide](docs/INSTALL.md)                         | Install, first report, fixes    |
+| [Scheduling guide](docs/SCHEDULING.md)                        | cron and systemd timers         |
 | [User guide](docs/USAGE.md)                                   | Full CLI reference and config   |
 | [AI Summary: Powered by LLMs (Optional)](docs/AI.md)          | AI summary and email generation |
 | [Dashboard verification](docs/verify-report-vs-cloudflare.md) | Compare report vs Cloudflare UI |
@@ -217,6 +225,10 @@ cf-report report -o report.pdf --email --ai-summary
 
 **How accurate are the metrics?**
 Trend-oriented approximations. Use for executive posture guidance, not packet-level forensics.
+
+**Why is my monthly report almost empty?**
+Cloudflare keeps analytics for a limited time (see the retention table above). Run a daily
+`cf-report sync --last 3` so each day is cached before it expires. See the [Scheduling guide](docs/SCHEDULING.md).
 
 **Can I run this in CI/CD?**
 Yes - works headless. Set `CF_REPORT_API_TOKEN` (preferred) and pass `--config` to a non-secret config file.
