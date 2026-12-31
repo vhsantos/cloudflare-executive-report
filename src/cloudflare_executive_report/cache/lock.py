@@ -93,7 +93,12 @@ def _gate_is_current(fd: int, path: Path) -> bool:
     except FileNotFoundError:
         return False
     mine = os.fstat(fd)
-    return stat.S_ISREG(cur.st_mode) and (cur.st_dev, cur.st_ino) == (mine.st_dev, mine.st_ino)
+    if not stat.S_ISREG(cur.st_mode):
+        return False
+    # Some platforms (Windows on Python 3.11) report no file ID from fstat; can't compare then
+    if not cur.st_ino or not mine.st_ino:
+        return True
+    return (cur.st_dev, cur.st_ino) == (mine.st_dev, mine.st_ino)
 
 
 def _is_pid_alive_windows(pid: int) -> bool:

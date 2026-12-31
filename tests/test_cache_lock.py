@@ -230,3 +230,20 @@ def test_is_pid_alive_never_signals_on_windows(monkeypatch):
     monkeypatch.setattr(lock_module.os, "kill", lambda *a: pytest.fail("os.kill called"))
     assert lock_module._is_pid_alive(1234) is True
     assert calls == [1234]
+
+
+def test_gate_identity_assumed_when_platform_reports_no_file_id(tmp_path: Path, monkeypatch):
+    gate = tmp_path / ".lock.flock"
+    fd = lock_module._open_gate(gate)
+    real_fstat = os.fstat
+
+    class NoIno:
+        def __init__(self, st):
+            self.st_mode, self.st_dev, self.st_ino = st.st_mode, st.st_dev, 0
+
+    try:
+        monkeypatch.setattr(lock_module.os, "fstat", lambda f: NoIno(real_fstat(f)))
+        assert lock_module._gate_is_current(fd, gate)
+    finally:
+        monkeypatch.undo()
+        os.close(fd)

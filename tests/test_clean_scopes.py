@@ -157,3 +157,15 @@ def test_run_clean_reindex_saves_under_directory_id(tmp_path: Path):
 
     assert json.loads((root / zid / "_index.json").read_text())["dns"]["earliest"] == new
     assert not (root / "other999").exists()
+
+
+def test_run_clean_history_wipe_refused_when_cache_inside(tmp_path: Path):
+    cfg = AppConfig(
+        api_token="x", cache_dir=str(tmp_path / "out" / "cache"), history_dir=str(tmp_path / "out")
+    )
+    (tmp_path / "out" / "cache" / "abc123").mkdir(parents=True)
+
+    code = run_clean(cfg, older_than=None, scope_cache=False, scope_history=True, quiet=True)
+
+    assert code == exits.INVALID_PARAMS
+    assert (tmp_path / "out" / "cache" / "abc123").exists()

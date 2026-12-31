@@ -464,6 +464,18 @@ def run_clean(
 
     cache_root = cfg.cache_path()
     history_root = cfg.history_path()
+    if (
+        scope_history
+        and older_than is None
+        and cache_root.resolve().is_relative_to(history_root.resolve())
+    ):
+        # Wiping history would delete the whole cache, lock files included
+        log.error(
+            "Refusing to wipe history: cache dir %s is inside history dir %s",
+            cache_root,
+            history_root,
+        )
+        return exits.INVALID_PARAMS
     try:
         with cache_lock(cache_root):
             if older_than is None:
