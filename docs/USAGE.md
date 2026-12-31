@@ -9,26 +9,29 @@ This page answers two questions quickly:
 - Which commands should I run for common workflows?
 - Which config fields control behavior in production and CI?
 
-## Quick start (30 seconds)
+## Quick start
 
 ```bash
-pip install cloudflare-executive-report
-cf-report init
-cf-report sync --last 30
-cf-report report -o security-report.pdf
+pipx install cloudflare-executive-report
+cf-report init                             # paste your API token
+cf-report zones add --all                  # add the zones the token can see
+cf-report validate                         # check the token permissions
+cf-report report -o report.pdf --last 7    # fetch data and write the PDF
 ```
 
-You now have a local cache plus your first PDF report.
+You now have a local cache plus your first PDF report. Full walkthrough: [INSTALL.md](INSTALL.md).
+To run reports automatically, see [SCHEDULING.md](SCHEDULING.md).
 
 ## Command cheatsheet
 
-| Command            | What it does                                             |
-| ------------------ | -------------------------------------------------------- |
-| `cf-report init`   | Create a template config file (interactive token prompt) |
-| `cf-report sync`   | Fetch Cloudflare data and write cache only               |
-| `cf-report report` | Generate PDF from cache (syncs first if needed).         |
-| `cf-report clean`  | Clean cache/history files                                |
-| `cf-report zones`  | Add/remove/list zones in config                          |
+| Command              | What it does                                             |
+| -------------------- | -------------------------------------------------------- |
+| `cf-report init`     | Create a template config file (interactive token prompt) |
+| `cf-report validate` | Check the API token has the required permissions         |
+| `cf-report sync`     | Fetch Cloudflare data and write cache only               |
+| `cf-report report`   | Generate PDF from cache (syncs first if needed).         |
+| `cf-report clean`    | Clean cache/history files                                |
+| `cf-report zones`    | Add/remove/list zones in config                          |
 
 > Note: `cf-report report` auto-includes `http_adaptive` metrics for executive reliability KPIs.
 

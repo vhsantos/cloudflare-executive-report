@@ -1,0 +1,10 @@
+[Unit]
+Description=Monthly Cloudflare executive report
+
+[Timer]
+OnCalendar=*-*-01 06:30:00 UTC
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

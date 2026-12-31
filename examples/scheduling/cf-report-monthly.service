@@ -1,0 +1,12 @@
+# Monthly report for the previous calendar month (UTC), sent by email.
+# Needs the daily sync timer: most of last month is past Cloudflare's retention by the 1st.
+[Unit]
+Description=Cloudflare executive report (monthly)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-%h/.cf-report/env
+ExecStartPre=/usr/bin/mkdir -p %h/reports
+ExecStart=/bin/sh -c 'exec "$HOME/.local/bin/cf-report" -q report -o "$HOME/reports/monthly-$(date -u +%%F).pdf" --last-month --email'

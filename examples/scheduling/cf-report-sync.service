@@ -1,0 +1,13 @@
+# Daily cache sync: saves recent days before Cloudflare's retention drops them.
+# Install: copy to ~/.config/systemd/user/ (see docs/SCHEDULING.md).
+[Unit]
+Description=Cloudflare executive report (daily cache sync)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Optional: CF_REPORT_API_TOKEN and SMTP secrets kept outside config.yaml
+EnvironmentFile=-%h/.cf-report/env
+# Change the path if `command -v cf-report` shows another location
+ExecStart=/bin/sh -c 'exec "$HOME/.local/bin/cf-report" -q sync --last 3'

@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Cloudflare cache sync
+
+[Timer]
+OnCalendar=*-*-* 01:15:00 UTC
+Persistent=true
+RandomizedDelaySec=15min
+
+[Install]
+WantedBy=timers.target

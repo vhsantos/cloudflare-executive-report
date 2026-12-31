@@ -1,0 +1,19 @@
+# cf-report jobs for cron. Install with `crontab -e` and paste the lines you want.
+# - Replace /home/you/.local/bin/cf-report with the output of `command -v cf-report`.
+# - Create the output folder once: mkdir -p ~/reports
+# - Times are the server's local time; keep them at least 01:00 UTC.
+# - % must be written as \% in crontab lines.
+# - Token in ~/.cf-report/env instead of config.yaml? Prefix each command with:
+#     set -a; . "$HOME/.cf-report/env"; set +a;
+
+# Daily cache sync (required for monthly reports)
+15 1 * * * /home/you/.local/bin/cf-report -q sync --last 3 >> "$HOME/.cf-report/cron.log" 2>&1
+
+# Weekly report, previous Monday-Sunday, every Monday
+0 6 * * 1  /home/you/.local/bin/cf-report -q report -o "$HOME/reports/weekly-$(date -u +\%F).pdf" --last-week --email >> "$HOME/.cf-report/cron.log" 2>&1
+
+# Monthly report, previous calendar month, on the 1st
+30 6 1 * * /home/you/.local/bin/cf-report -q report -o "$HOME/reports/monthly-$(date -u +\%F).pdf" --last-month --email >> "$HOME/.cf-report/cron.log" 2>&1
+
+# Optional: prune cached days older than 400 days, monthly
+0 5 2 * *  /home/you/.local/bin/cf-report -q clean --cache --older-than 400 >> "$HOME/.cf-report/cron.log" 2>&1
