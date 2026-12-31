@@ -10,6 +10,10 @@ import pytest
 from cloudflare_executive_report.cache import lock as lock_module
 from cloudflare_executive_report.cache.lock import CacheLockTimeout, cache_lock
 
+posix_only = pytest.mark.skipif(
+    sys.platform == "win32", reason="needs fcntl / unprivileged symlinks"
+)
+
 
 def test_cache_lock_basic(tmp_path: Path):
     """The PID file holds our PID while locked and is removed on release."""
@@ -67,6 +71,7 @@ def test_cache_lock_release_keeps_file_taken_over_by_another_process(tmp_path: P
     assert (tmp_path / ".lock").read_text() == str(os.getppid())
 
 
+@posix_only
 def test_cache_lock_refuses_symlinked_gate(tmp_path: Path):
     target = tmp_path / "precious.txt"
     target.write_text("keep me")
@@ -76,6 +81,7 @@ def test_cache_lock_refuses_symlinked_gate(tmp_path: Path):
     assert target.read_text() == "keep me"
 
 
+@posix_only
 def test_cache_lock_symlinked_pid_file_is_not_overwritten(tmp_path: Path):
     target = tmp_path / "precious.txt"
     target.write_text("keep me")
@@ -85,6 +91,7 @@ def test_cache_lock_symlinked_pid_file_is_not_overwritten(tmp_path: Path):
     assert target.read_text() == "keep me"
 
 
+@posix_only
 def test_cache_lock_reports_real_os_errors(tmp_path: Path, monkeypatch):
     """Errors other than contention must surface instead of looking like a busy lock."""
     import fcntl
@@ -139,6 +146,7 @@ def test_cache_lock_pid_write_failure_leaves_no_file(tmp_path: Path, monkeypatch
         pass
 
 
+@posix_only
 def test_cache_lock_refuses_symlinked_gate_without_nofollow(tmp_path: Path, monkeypatch):
     target = tmp_path / "precious.txt"
     target.write_text("keep me")
@@ -194,3 +202,31 @@ def test_cache_lock_identity_check_error_releases_gate(tmp_path: Path, monkeypat
     monkeypatch.undo()
     with cache_lock(tmp_path, wait_seconds=0.5):
         pass
+
+
+def test_open_gate_closes_fd_when_check_fails(tmp_path: Path, monkeypatch):
+    closed: list[int] = []
+    real_close = os.close
+
+    def track_close(fd):
+        closed.append(fd)
+        real_close(fd)
+
+    def broken_lstat(path, *a, **k):
+        raise OSError(errno.EIO, "I/O error")
+
+    monkeypatch.setattr(lock_module.os, "close", track_close)
+    monkeypatch.setattr(lock_module.os, "lstat", broken_lstat)
+    with pytest.raises(OSError, match="I/O error"):
+        lock_module._open_gate(tmp_path / ".lock.flock")
+    assert len(closed) == 1
+
+
+def test_is_pid_alive_never_signals_on_windows(monkeypatch):
+    """On Windows os.kill would terminate the process, so it must not be called."""
+    calls: list[int] = []
+    monkeypatch.setattr(lock_module.sys, "platform", "win32")
+    monkeypatch.setattr(lock_module, "_is_pid_alive_windows", lambda pid: calls.append(pid) or True)
+    monkeypatch.setattr(lock_module.os, "kill", lambda *a: pytest.fail("os.kill called"))
+    assert lock_module._is_pid_alive(1234) is True
+    assert calls == [1234]

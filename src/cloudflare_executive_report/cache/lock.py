@@ -74,12 +74,15 @@ def _open_gate(path: Path) -> int:
         fd = os.open(str(path), os.O_RDONLY | nofollow)
     # Checked after opening too, since Windows has no O_NOFOLLOW
     try:
-        is_link = stat.S_ISLNK(os.lstat(path).st_mode)
-    except FileNotFoundError:
-        is_link = False
-    if is_link or not stat.S_ISREG(os.fstat(fd).st_mode):
+        try:
+            is_link = stat.S_ISLNK(os.lstat(path).st_mode)
+        except FileNotFoundError:
+            is_link = False
+        if is_link or not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, f"Cache lock path is not a regular file: {path}")
+    except BaseException:
         os.close(fd)
-        raise OSError(errno.EINVAL, f"Cache lock path is not a regular file: {path}")
+        raise
     return fd
 
 
@@ -93,10 +96,34 @@ def _gate_is_current(fd: int, path: Path) -> bool:
     return stat.S_ISREG(cur.st_mode) and (cur.st_dev, cur.st_ino) == (mine.st_dev, mine.st_ino)
 
 
+def _is_pid_alive_windows(pid: int) -> bool:
+    if sys.platform == "win32":
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        process_query_limited_information = 0x1000
+        still_active = 259
+        handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
+        if not handle:
+            # Access denied means the process exists but belongs to someone else
+            return bool(ctypes.get_last_error() == 5)
+        try:
+            code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True
+            return code.value == still_active
+        finally:
+            kernel32.CloseHandle(handle)
+    return True
+
+
 def _is_pid_alive(pid: int) -> bool:
     """Return True if a process with the given PID exists."""
     if pid <= 0:
         return False
+    if sys.platform == "win32":
+        # os.kill terminates the process on Windows, so only query it
+        return _is_pid_alive_windows(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
